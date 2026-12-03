@@ -2525,15 +2525,25 @@ fn lookup_symbol(mode : Mode, name : String) -> SymbolSpec? {
 }
 
 ///|
+fn symbol_replacement(symbol : SymbolSpec?) -> String? {
+  match symbol {
+    Some(symbol) if symbol.replacement != "" => Some(symbol.replacement)
+    _ => None
+  }
+}
+
+///|
+/// Mode-specific lookup preserves distinctions such as text hyphen vs. math minus.
+pub fn unicode_symbol_in_mode(name : String, mode : Mode) -> String? {
+  symbol_replacement(lookup_symbol(mode, name))
+}
+
+///|
 /// Returns a registered symbol's Unicode replacement, if it has one.
 pub fn unicode_symbol(name : String) -> String? {
-  match builtin_symbols.math.get(name) {
-    Some(symbol) if symbol.replacement != "" => Some(symbol.replacement)
-    _ =>
-      match builtin_symbols.text.get(name) {
-        Some(symbol) if symbol.replacement != "" => Some(symbol.replacement)
-        _ => None
-      }
+  match unicode_symbol_in_mode(name, Math) {
+    Some(value) => Some(value)
+    None => unicode_symbol_in_mode(name, Text)
   }
 }
 

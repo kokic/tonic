@@ -6,3 +6,6 @@ target/
 .local/
 *.mbti
 AGENTS.md
+node_modules/
+examples/
+/tools/
