@@ -233,7 +233,7 @@ fn render_array_table(
   for col in columns.unwrap_or([]) {
     match col {
       AlignColumn(alignment~, ..) => aligns.push(align_name(alignment))
-      SeparatorColumn(..) => vline_boundaries.add(aligns.length())
+      SeparatorColumn(..) => vline_boundaries.insert(aligns.length())
     }
   }
   let lines : Array[String] = [
