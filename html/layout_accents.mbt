@@ -1,12 +1,11 @@
 ///|
-fn layout_base_skew(node : HtmlNode) -> Double {
+fn layout_base_symbol(node : HtmlNode) -> HtmlNode? {
   if node.kind == "symbol" {
-    return node.skew
-  }
-  if node.children is [child] {
-    layout_base_skew(child)
+    Some(node)
+  } else if node.children is [child] {
+    layout_base_symbol(child)
   } else {
-    0.0
+    None
   }
 }
 
@@ -21,6 +20,7 @@ fn layout_accent(
   sub : @katex.ParseNode?,
   has_scripts : Bool,
   options : Options,
+  wrap_base~ : (HtmlNode) -> HtmlNode = node => node,
 ) -> HtmlNode {
   let scripts = if has_scripts {
     Some(layout_supsub(Some(base), sup, sub, options))
@@ -29,7 +29,7 @@ fn layout_accent(
   }
   let body = build_group(base, options.with_style(style_cramp(options.style)))
   let skew = if shifty && layout_character_box(base) {
-    layout_base_skew(body)
+    layout_base_symbol(body).map_or(0.0, symbol => symbol.skew)
   } else {
     0.0
   }
@@ -92,7 +92,9 @@ fn layout_accent(
       options,
     )
   }
-  let result = make_span(["mord", "katex-accent"], [accent_body], options~)
+  let result = wrap_base(
+    make_span(["mord", "katex-accent"], [accent_body], options~),
+  )
   match scripts {
     None => result
     Some(scripts) => {
@@ -133,18 +135,11 @@ fn layout_horiz_brace(
   base : @katex.ParseNode,
   annotation : @katex.ParseNode?,
   options : Options,
+  wrap_base~ : (HtmlNode) -> HtmlNode = node => node,
 ) -> HtmlNode {
-  let scripts = annotation.map(node => {
-    let style = if over {
-      style_sup(options.style)
-    } else {
-      style_sub(options.style)
-    }
-    build_group(node, options.with_style(style), base_options=options)
-  })
   let body = build_group(base, options.base_style(0))
   let brace = stretchy_svg(label, Some(base), options)
-  let mut vlist = if over {
+  let vlist = if over {
     make_vlist(
       "firstBaseline",
       0.0,
@@ -167,33 +162,41 @@ fn layout_horiz_brace(
       options,
     )
   }
-  if scripts is Some(scripts) {
-    let wrapped = make_span(
+  fn brace_span(content : HtmlNode) -> HtmlNode {
+    make_span(
       ["minner", if over { "mover" } else { "munder" }],
-      [vlist],
+      [content],
       options~,
     )
-    vlist = if over {
-      make_vlist(
-        "firstBaseline",
-        0.0,
-        [vlist_elem(wrapped), VKern(0.2), vlist_elem(scripts)],
-        options,
-      )
-    } else {
-      make_vlist(
-        "bottom",
-        wrapped.depth + 0.2 + scripts.height + scripts.depth,
-        [vlist_elem(scripts), VKern(0.2), vlist_elem(wrapped)],
-        options,
-      )
-    }
   }
-  make_span(
-    ["minner", if over { "mover" } else { "munder" }],
-    [vlist],
-    options~,
+  let wrapped = wrap_base(brace_span(vlist))
+  guard annotation is Some(node) else { return wrapped }
+  let style = if over {
+    style_sup(options.style)
+  } else {
+    style_sub(options.style)
+  }
+  let scripts = build_group(
+    node,
+    options.with_style(style),
+    base_options=options,
   )
+  let annotated = if over {
+    make_vlist(
+      "firstBaseline",
+      0.0,
+      [vlist_elem(wrapped), VKern(0.2), vlist_elem(scripts)],
+      options,
+    )
+  } else {
+    make_vlist(
+      "bottom",
+      wrapped.depth + 0.2 + scripts.height + scripts.depth,
+      [vlist_elem(scripts), VKern(0.2), vlist_elem(wrapped)],
+      options,
+    )
+  }
+  brace_span(annotated)
 }
 
 ///|

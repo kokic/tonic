@@ -71,6 +71,24 @@ pub extend ColumnSeparationType with ToJson::{to_json}
 pub extend ColumnSeparationType with Eq::{not_equal, equal}
 
 ///|
+pub extend HtmlTag with Debug::{to_repr}
+
+///|
+pub extend HtmlTag with ToJson::{to_json}
+
+///|
+pub extend HtmlTag with Eq::{not_equal, equal}
+
+///|
+pub extend HtmlAttributes with Debug::{to_repr}
+
+///|
+pub extend HtmlAttributes with ToJson::{to_json}
+
+///|
+pub extend HtmlAttributes with Eq::{not_equal, equal}
+
+///|
 pub extend ParseNode with Debug::{to_repr}
 
 ///|

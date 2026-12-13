@@ -1,7 +1,5 @@
 ///|
-fn html_data_attributes(
-  value : String,
-) -> Map[String, String] raise ParseFailure {
+fn html_data_attributes(value : String) -> HtmlAttributes raise ParseFailure {
   let attributes : Map[String, String] = Map([])
   for item in value.split(",") {
     guard item.split_once("=") is Some((key, data_value)) else {
@@ -11,9 +9,9 @@ fn html_data_attributes(
       )
     }
     let key = key.trim(chars=" \t\n\r")
-    attributes["data-\{key}"] = data_value.to_owned()
+    attributes[html_attribute_name("data-\{key}")] = data_value.to_owned()
   }
-  attributes
+  HtmlAttributes(attributes)
 }
 
 ///|
@@ -42,32 +40,23 @@ fn html_handler(
   context.report_nonstrict(
     "htmlExtension", "HTML extension is disabled on strict mode",
   )
-  let attributes : Map[String, String] = Map([])
-  let trust_context = match context.func_name {
-    "\\htmlClass" => {
-      attributes["class"] = value
-      HtmlClass(class=value)
-    }
-    "\\htmlId" => {
-      attributes["id"] = value
-      HtmlId(id=value)
-    }
-    "\\htmlStyle" => {
-      attributes["style"] = value
-      HtmlStyle(style=value)
-    }
+  let (trust_context, attributes) : (TrustContext, HtmlAttributes) = match
+    context.func_name {
+    "\\htmlClass" =>
+      (HtmlClass(class=value), HtmlAttributes({ "class": value }))
+    "\\htmlId" => (HtmlId(id=value), HtmlAttributes({ "id": value }))
+    "\\htmlStyle" =>
+      (HtmlStyle(style=value), HtmlAttributes({ "style": value }))
     "\\htmlData" => {
-      let parsed = html_data_attributes(value)
-      for key, item in parsed {
-        attributes[key] = item
-      }
-      HtmlData(attributes~)
+      let attributes = html_data_attributes(value)
+      // A trust callback receives a mutable map, not the AST's backing map.
+      (HtmlData(attributes=attributes.0.copy()), attributes)
     }
     _ => raise InternalInvariant(message="Unrecognized html command")
   }
   let body = ord_argument(require_function_arg(args, 1, context.func_name))
   if context.parser.is_trusted(trust_context) {
-    Html(mode=context.parser.mode, attributes~, body~)
+    Html(mode=context.parser.mode, tag=Span, attributes~, body~)
   } else {
     OrdGroup(mode=context.parser.mode, loc=None, body~, semisimple=false)
   }

@@ -13,6 +13,7 @@ fn layout_character_box(node : @katex.ParseNode) -> Bool {
     @katex.ParseNode::MathOrd(..) | TextOrd(..) | Atom(..) => true
     OrdGroup(body=[child], ..)
     | Color(body=[child], ..)
+    | Html(body=[child], ..)
     | Font(body=child, ..) => layout_character_box(child)
     _ => false
   }
@@ -81,7 +82,7 @@ fn render_layout_node(node : @katex.ParseNode, options : Options) -> HtmlNode? {
         make_sized_delim(delim, 1, options, mode, [])
       }
       if delim != "." {
-        result.middle = Some((delim, options))
+        result.middle = Some(Delimiter(delim, options))
       }
       Some(result)
     }
@@ -127,32 +128,53 @@ fn layout_left_right(
     surrounding_left="mopen",
     surrounding_right="mclose",
   )
-  let mut height = 0.0
-  let mut depth = 0.0
-  for node in inner {
-    if node.middle is None {
-      height = height.max(node.height)
-      depth = depth.max(node.depth)
+  // Measure without the provisional delimiters. Replay only affected boxes,
+  // from the innermost nucleus out, once the enclosing pair has a size.
+  let finish : Array[(Double, Double) -> Unit] = []
+  fn prepare(nodes : Array[HtmlNode]) -> Unit {
+    for i, node in nodes {
+      if node.middle is Some(Delimiter(delim, opts)) {
+        nodes[i] = make_span([], [])
+        finish.push((height, depth) => {
+          let middle = make_left_right_delim(delim, height, depth, opts, mode, [])
+          if node.sizing is Some((sized, base)) {
+            apply_sizing(middle, sized, base)
+          }
+          nodes[i] = middle
+        })
+      } else if node.middle is Some(_) || node.is_transparent() {
+        let before = finish.length()
+        prepare(node.children)
+        if finish.length() == before {
+          continue
+        }
+        fn refresh() -> Unit {
+          if node.middle is Some(Scripts(place)) {
+            node.children[1] = place(node.children[0])
+          }
+          size_from_children(node)
+          if node.sizing is Some((sized, base)) {
+            let scale = sized.size_multiplier / base.size_multiplier
+            node.height *= scale
+            node.depth *= scale
+          }
+        }
+        refresh()
+        finish.push((_, _) => refresh())
+      }
     }
   }
-  height = height * options.size_multiplier
-  depth = depth * options.size_multiplier
+  prepare(inner)
+  let measured = make_fragment(inner)
+  let height = measured.height * options.size_multiplier
+  let depth = measured.depth * options.size_multiplier
   let left_node = if left == "." {
     make_null_delimiter(options, ["mopen"])
   } else {
     make_left_right_delim(left, height, depth, options, mode, ["mopen"])
   }
-  for i = 0; i < inner.length(); i = i + 1 {
-    if inner[i].middle is Some((delim, middle_options)) {
-      inner[i] = make_left_right_delim(
-        delim,
-        height,
-        depth,
-        middle_options,
-        mode,
-        [],
-      )
-    }
+  for update in finish {
+    update(height, depth)
   }
   let right_options = right_color.map_or(options, color => {
     ..options,

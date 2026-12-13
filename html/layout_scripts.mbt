@@ -1,11 +1,7 @@
 ///|
 fn layout_atom_type(node : HtmlNode) -> String {
-  if node.kind == "fragment" || node.kind == "a" {
-    if node.children.last() is Some(child) {
-      return layout_atom_type(child)
-    }
-  }
-  match node.classes.get(0).unwrap_or("mord") {
+  guard node.single_atom() is Some(atom) else { return "mord" }
+  match node_class(atom) {
     "mord"
     | "mop"
     | "mbin"
@@ -19,39 +15,59 @@ fn layout_atom_type(node : HtmlNode) -> String {
 }
 
 ///|
-fn layout_script_element(
-  node : HtmlNode,
-  shift : Double,
-  left : String,
-  right : String,
-) -> VListChild {
-  if left == "" {
-    vlist_elem(node, shift~, margin_right=right)
-  } else {
-    vlist_elem(node, shift~, margin_left=left, margin_right=right)
-  }
-}
-
-///|
 fn layout_supsub(
   base : @katex.ParseNode?,
   sup : @katex.ParseNode?,
   sub : @katex.ParseNode?,
   options : Options,
+  wrap_base~ : (HtmlNode) -> HtmlNode = node => node,
 ) -> HtmlNode {
   if base is Some(node) {
     match node {
+      Sizing(body=[inner], size~, ..) if size == options.size &&
+        size == options.text_size =>
+        return layout_supsub(Some(inner), sup, sub, options, wrap_base~)
+      Styling(body=[inner], style~, reset_font~, ..) if style_id(style) ==
+        options.style &&
+        (!reset_font || options.font == "") =>
+        return layout_supsub(Some(inner), sup, sub, options, wrap_base~)
+      // Only the nucleus belongs inside the HTML, not the attached scripts.
+      Html(tag~, attributes~, body=[inner], ..) => {
+        fn wrap(child : HtmlNode) -> HtmlNode {
+          let span = make_span([], [child], options~)
+          let html_attributes = Some(attributes)
+          wrap_base({ ..span, kind: tag.name(), html_attributes, })
+        }
+        return layout_supsub(Some(inner), sup, sub, options, wrap_base=wrap)
+      }
       Op(content~, limits~, always_handle_sup_sub~, suppress_base_shift~, ..) if limits &&
         (options.style / 2 == 0 || always_handle_sup_sub) =>
-        return layout_op(content, suppress_base_shift, sup, sub, true, options)
+        return layout_op(
+          content,
+          suppress_base_shift,
+          sup,
+          sub,
+          true,
+          options,
+          wrap_base~,
+        )
       OperatorName(body~, always_handle_sup_sub~, limits~, ..) if always_handle_sup_sub &&
         (options.style / 2 == 0 || limits) =>
-        return layout_operator_name(body, sup, sub, true, options)
+        return layout_operator_name(body, sup, sub, true, options, wrap_base~)
       Accent(label~, is_stretchy~, is_shifty~, base=inner, mode~, ..) if layout_character_box(
           inner,
         ) =>
         return layout_accent(
-          label, is_stretchy, is_shifty, inner, mode, sup, sub, true, options,
+          label,
+          is_stretchy,
+          is_shifty,
+          inner,
+          mode,
+          sup,
+          sub,
+          true,
+          options,
+          wrap_base~,
         )
       HorizBrace(label~, is_over~, base=inner, ..) => {
         let (annotation, side_sup, side_sub) = if is_over {
@@ -60,7 +76,12 @@ fn layout_supsub(
           (sub, sup, None)
         }
         let brace = layout_horiz_brace(
-          label, is_over, inner, annotation, options,
+          label,
+          is_over,
+          inner,
+          annotation,
+          options,
+          wrap_base~,
         )
         return layout_side_scripts(brace, base, side_sup, side_sub, options)
       }
@@ -70,7 +91,7 @@ fn layout_supsub(
   let base_node = base.map_or(make_span([], []), value => {
     build_group(value, options)
   })
-  layout_side_scripts(base_node, base, sup, sub, options)
+  layout_side_scripts(base_node, base, sup, sub, options, wrap_base~)
 }
 
 ///|
@@ -80,27 +101,16 @@ fn layout_side_scripts(
   sup : @katex.ParseNode?,
   sub : @katex.ParseNode?,
   options : Options,
+  wrap_base~ : (HtmlNode) -> HtmlNode = node => node,
 ) -> HtmlNode {
   let is_char = base.map_or(false, layout_character_box)
-  let mut sup_shift = 0.0
-  let mut sub_shift = 0.0
+  let sup_options = options.with_style(style_sup(options.style))
+  let sub_options = options.with_style(style_sub(options.style))
   let sup_node = sup.map(value => {
-    let next = options.with_style(style_sup(options.style))
-    let node = build_group(value, next, base_options=options)
-    if !is_char {
-      sup_shift = base_node.height -
-        next.metric("supDrop") * next.size_multiplier / options.size_multiplier
-    }
-    node
+    build_group(value, sup_options, base_options=options)
   })
   let sub_node = sub.map(value => {
-    let next = options.with_style(style_sub(options.style))
-    let node = build_group(value, next, base_options=options)
-    if !is_char {
-      sub_shift = base_node.depth +
-        next.metric("subDrop") * next.size_multiplier / options.size_multiplier
-    }
-    node
+    build_group(value, sub_options, base_options=options)
   })
   let min_sup = options.metric(
     if options.style == 0 {
@@ -112,69 +122,95 @@ fn layout_side_scripts(
     },
   )
   let right = make_em(0.5 / options.metric("ptPerEm") / options.size_multiplier)
-  let is_oval = base
-    is Some(
-      Op(
-        content=@katex.OperatorContent::SymbolOperator("\\oiint" | "\\oiiint"),
-        ..
-      ),
-    )
-  let left = if base_node.kind == "symbol" || is_oval {
-    make_em(-base_node.italic)
+  let symbol_op = base is Some(Op(content=SymbolOperator(_), ..))
+  let left = if base_node.kind == "symbol" || symbol_op {
+    Some(make_em(-base_node.italic))
+  } else if is_char && layout_base_symbol(base_node) is Some(symbol) {
+    Some(make_em(-symbol.italic))
   } else {
-    ""
+    None
   }
+  let base_node = wrap_base(base_node)
+  guard sup_node is Some(_) || sub_node is Some(_) else { return base_node }
   let x_height = options.metric("xHeight")
-  let scripts = match (sup_node, sub_node) {
-    (Some(upper), Some(lower)) => {
-      sup_shift = sup_shift.max(min_sup).max(upper.depth + 0.25 * x_height)
-      sub_shift = sub_shift.max(options.metric("sub2"))
-      let max_width = 4.0 * options.metric("defaultRuleThickness")
-      if sup_shift - upper.depth - (lower.height - sub_shift) < max_width {
-        sub_shift = max_width - (sup_shift - upper.depth) + lower.height
-        let psi = 0.8 * x_height - (sup_shift - upper.depth)
-        if psi > 0.0 {
-          sup_shift = sup_shift + psi
-          sub_shift = sub_shift - psi
+  fn place(base : HtmlNode) -> HtmlNode {
+    let mut sup_shift = if is_char {
+      0.0
+    } else {
+      base.height -
+      sup_options.metric("supDrop") *
+      sup_options.size_multiplier /
+      options.size_multiplier
+    }
+    let mut sub_shift = if is_char {
+      0.0
+    } else {
+      base.depth +
+      sub_options.metric("subDrop") *
+      sub_options.size_multiplier /
+      options.size_multiplier
+    }
+    let scripts = match (sup_node, sub_node) {
+      (Some(upper), Some(lower)) => {
+        sup_shift = sup_shift.max(min_sup).max(upper.depth + 0.25 * x_height)
+        sub_shift = sub_shift.max(options.metric("sub2"))
+        let max_width = 4.0 * options.metric("defaultRuleThickness")
+        if sup_shift - upper.depth - (lower.height - sub_shift) < max_width {
+          sub_shift = max_width - (sup_shift - upper.depth) + lower.height
+          let psi = 0.8 * x_height - (sup_shift - upper.depth)
+          if psi > 0.0 {
+            sup_shift = sup_shift + psi
+            sub_shift = sub_shift - psi
+          }
         }
+        make_vlist(
+          "individualShift",
+          0.0,
+          [
+            vlist_elem(
+              lower,
+              shift=sub_shift,
+              margin_left?=left,
+              margin_right=right,
+            ),
+            vlist_elem(upper, shift=-sup_shift, margin_right=right),
+          ],
+          options,
+        )
       }
-      make_vlist(
-        "individualShift",
-        0.0,
-        [
-          layout_script_element(lower, sub_shift, left, right),
-          vlist_elem(upper, shift=-sup_shift, margin_right=right),
-        ],
-        options,
-      )
+      (None, Some(lower)) => {
+        sub_shift = sub_shift
+          .max(options.metric("sub1"))
+          .max(lower.height - 0.8 * x_height)
+        make_vlist(
+          "shift",
+          sub_shift,
+          [vlist_elem(lower, margin_left?=left, margin_right=right)],
+          options,
+        )
+      }
+      (Some(upper), None) => {
+        sup_shift = sup_shift.max(min_sup).max(upper.depth + 0.25 * x_height)
+        make_vlist(
+          "shift",
+          -sup_shift,
+          [vlist_elem(upper, margin_right=right)],
+          options,
+        )
+      }
+      (None, None) => return base
     }
-    (None, Some(lower)) => {
-      sub_shift = sub_shift
-        .max(options.metric("sub1"))
-        .max(lower.height - 0.8 * x_height)
-      make_vlist(
-        "shift",
-        sub_shift,
-        [layout_script_element(lower, 0.0, left, right)],
-        options,
-      )
-    }
-    (Some(upper), None) => {
-      sup_shift = sup_shift.max(min_sup).max(upper.depth + 0.25 * x_height)
-      make_vlist(
-        "shift",
-        -sup_shift,
-        [vlist_elem(upper, margin_right=right)],
-        options,
-      )
-    }
-    (None, None) => return base_node
+    make_span(["msupsub"], [scripts])
   }
-  make_span(
+  let result = make_span(
     [layout_atom_type(base_node)],
-    [base_node, make_span(["msupsub"], [scripts])],
+    [base_node, place(base_node)],
     options~,
   )
+  if base_node.middle is Some(_) || base_node.is_transparent() {
+    result.middle = Some(Scripts(place))
+  }
+  result
 }
 
 ///|
@@ -185,6 +221,7 @@ fn layout_op(
   sub : @katex.ParseNode?,
   limits : Bool,
   options : Options,
+  wrap_base~ : (HtmlNode) -> HtmlNode = node => node,
 ) -> HtmlNode {
   let base = match content {
     SymbolOperator(name) => {
@@ -253,29 +290,21 @@ fn layout_op(
       make_span(["mop"], children, options~)
     }
   }
-  let oval = match content {
-    SymbolOperator("\\oiint" | "\\oiiint") => true
-    _ => false
-  }
-  let shift = if (base.kind == "symbol" || oval) && !suppress_shift {
-    (base.height - base.depth) / 2.0 - options.metric("axisHeight")
+  let symbol = base.kind == "symbol" || content is SymbolOperator(_)
+  let (shift, slant) = if symbol && !suppress_shift {
+    let shift = (base.height - base.depth) / 2.0 - options.metric("axisHeight")
+    (shift, base.italic)
   } else {
-    0.0
-  }
-  let slant = if (base.kind == "symbol" || oval) && !suppress_shift {
-    base.italic
-  } else {
-    0.0
+    (0.0, 0.0)
   }
   if limits {
-    layout_limits(base, sup, sub, slant, shift, options)
-  } else {
-    if shift != 0.0 {
-      base.set_style("position", "relative")
-      base.set_style("top", make_em(shift))
-    }
-    base
+    return layout_limits(wrap_base(base), sup, sub, slant, shift, options)
   }
+  if shift != 0.0 {
+    base.set_style("position", "relative")
+    base.set_style("top", make_em(shift))
+  }
+  wrap_base(base)
 }
 
 ///|
@@ -285,6 +314,7 @@ fn layout_operator_name(
   sub : @katex.ParseNode?,
   limits : Bool,
   options : Options,
+  wrap_base~ : (HtmlNode) -> HtmlNode = node => node,
 ) -> HtmlNode {
   let converted = body.map(node => {
     match node {
@@ -306,7 +336,7 @@ fn layout_operator_name(
         .replace(old="∗", new="*")
     }
   }
-  let base = make_span(["mop"], expression, options~)
+  let base = wrap_base(make_span(["mop"], expression, options~))
   if limits {
     layout_limits(base, sup, sub, 0.0, 0.0, options)
   } else {

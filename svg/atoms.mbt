@@ -493,9 +493,6 @@ fn atom_node(node : @katex.ParseNode, ctx : Context) -> Box? raise RenderError {
       Some(atom_render_color(body, color, ctx))
     @katex.ParseNode::Href(href~, body~, ..) =>
       Some(atom_render_href(body, href, ctx))
-    // `Html` is only produced after the parser's trust policy accepts the
-    // command, and SVG has no HTML attribute model; keep the wrapper
-    // transparent so trusted \htmlClass and friends still show their body.
     @katex.ParseNode::Html(body~, ..) => Some(expression(body, ctx))
     @katex.ParseNode::IncludeGraphics(..) => raise Unsupported("external image")
     @katex.ParseNode::Tag(body~, tag~, ..) =>

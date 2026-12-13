@@ -33,7 +33,8 @@ fn text_markup(body : Array[@katex.ParseNode]) -> String {
     }
     flush()
     match node {
-      OrdGroup(body=group, ..) => markup.write_string(text_markup(group))
+      OrdGroup(body=group, ..) | Html(body=group, ..) =>
+        markup.write_string(text_markup(group))
       Text(body=group, font~, ..) =>
         markup.write_string(render_text(group, font, in_markup=true))
       _ => {

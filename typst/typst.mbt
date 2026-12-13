@@ -237,7 +237,6 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> String {
       render_enclose(label, body, background_color, border_color, state)
     Href(href~, body~, ..) =>
       "#link(\"\{escape_string(href)}\")[$\{render_nodes(body, state)}$]"
-    Html(..) => unsupported_comment("\\htmlClass/\\htmlId")
     IncludeGraphics(width~, height~, src~, ..) =>
       "#image(\"\{escape_string(src)}\", width: \{render_measurement(width)}, height: \{render_measurement(height)})"
     // Equation numbering belongs to the enclosing equation, not this fragment.
@@ -245,7 +244,7 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> String {
     Array(..) => render_array(node, state)
     CdLabel(..) | CdParent(..) | Cr(..) => unsupported_comment("cd environment")
     HtmlMathML(mathml~, ..) => render_nodes(mathml, state)
-    OrdGroup(body~, ..) => render_nodes(body, state)
+    OrdGroup(body~, ..) | Html(body~, ..) => render_nodes(body, state)
     SupSub(base~, sup~, sub~, ..) => render_sup_sub(base, sup, sub, state)
     Accent(label~, base~, ..) => render_accent(label, base, state)
     Verb(body~, ..) => "#raw(\"\{escape_string(body)}\")"

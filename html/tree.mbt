@@ -1,9 +1,15 @@
 ///|
-#warnings("-unused_mut")
+priv enum MiddleLayout {
+  Delimiter(String, Options)
+  Group
+  Scripts((HtmlNode) -> HtmlNode)
+}
+
+///|
 priv struct HtmlNode {
   kind : String
   mut classes : Array[String]
-  mut children : Array[HtmlNode]
+  children : Array[HtmlNode]
   mut text : String
   mut height : Double
   mut depth : Double
@@ -13,7 +19,9 @@ priv struct HtmlNode {
   mut width : Double
   style : Array[(String, String)]
   attributes : Array[(String, String)]
-  mut middle : (String, Options)?
+  html_attributes : @katex.HtmlAttributes?
+  mut sizing : (Options, Options)?
+  mut middle : MiddleLayout?
 }
 
 ///|
@@ -36,6 +44,8 @@ fn html_node(
     width: 0.0,
     style: [],
     attributes: [],
+    html_attributes: None,
+    sizing: None,
     middle: None,
   }
 }
@@ -72,6 +82,34 @@ fn HtmlNode::set_attribute(
 ///|
 fn HtmlNode::has_class(self : HtmlNode, value : String) -> Bool {
   self.classes.contains(value)
+}
+
+///|
+fn HtmlNode::is_transparent(self : HtmlNode) -> Bool {
+  self.kind == "fragment" || self.kind == "a" || self.html_attributes is Some(_)
+}
+
+///|
+/// A transparent wrapper inherits an atom class only if the whole body
+/// represents one atom, not merely the last atom in a compound expression.
+fn HtmlNode::single_atom(self : HtmlNode) -> HtmlNode? {
+  let mut atom : HtmlNode? = None
+  fn visit(node : HtmlNode) -> Bool {
+    if node.is_transparent() {
+      return node.children.all(visit)
+    }
+    if node.has_class("mspace") {
+      return true
+    }
+    guard atom is None else { return false }
+    atom = Some(node)
+    true
+  }
+  if visit(self) {
+    atom
+  } else {
+    None
+  }
 }
 
 ///|
@@ -198,14 +236,27 @@ fn HtmlNode::to_markup(self : HtmlNode) -> String {
   if self.kind == "svg" {
     out.write_string(" xmlns=\"http://www.w3.org/2000/svg\"")
   }
-  if !self.classes.is_empty() {
-    out.write_string(
-      " class=\"" + html_escape(class_string(self.classes)) + "\"",
-    )
+  // Keep user classes out of the atom and sizing classes used by layout.
+  let classes = match self.html_attributes {
+    Some(attrs) =>
+      ["enclosing", attrs.get("class").unwrap_or(""), ..self.classes]
+    None => self.classes
+  }
+  if !classes.is_empty() {
+    out.write_string(" class=\"" + html_escape(class_string(classes)) + "\"")
   }
   let styles = css_string(self.style)
-  if styles != "" {
-    out.write_string(" style=\"" + html_escape(styles) + "\"")
+  let custom = self.html_attributes.bind(attrs => attrs.get("style"))
+  if styles != "" || custom is Some(_) {
+    let css = styles + custom.unwrap_or("")
+    out.write_string(" style=\"" + html_escape(css) + "\"")
+  }
+  if self.html_attributes is Some(attrs) {
+    for key, value in attrs {
+      if key != "class" && key != "style" {
+        out.write_string(" " + key + "=\"" + html_escape(value) + "\"")
+      }
+    }
   }
   for (key, value) in self.attributes {
     if (self.kind == "span" || self.kind == "a") && invalid_attribute_name(key) {
@@ -227,6 +278,9 @@ fn HtmlNode::to_markup(self : HtmlNode) -> String {
 
 ///|
 fn size_from_children(node : HtmlNode) -> Unit {
+  node.height = 0.0
+  node.depth = 0.0
+  node.max_font_size = 0.0
   for child in node.children {
     node.height = node.height.max(child.height)
     node.depth = node.depth.max(child.depth)

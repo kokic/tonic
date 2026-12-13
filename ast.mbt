@@ -180,7 +180,8 @@ pub(all) enum ParseNode {
   Href(mode~ : Mode, href~ : String, body~ : Array[ParseNode])
   Html(
     mode~ : Mode,
-    attributes~ : Map[String, String],
+    tag~ : HtmlTag,
+    attributes~ : HtmlAttributes,
     body~ : Array[ParseNode],
   )
   IncludeGraphics(

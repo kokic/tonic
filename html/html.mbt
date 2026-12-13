@@ -144,6 +144,11 @@ fn build_group(
   base_options? : Options,
 ) -> HtmlNode {
   let group = build_node(node, options)
+  // A standalone base (e.g. under scripts) has no enclosing spacing pass.
+  // A lone atom keeps its class until the outer expression is laid out.
+  if group.is_transparent() && group.single_atom() is None {
+    space_expression(group.children, options)
+  }
   guard base_options is Some(base) && options.size != base.size else { group }
   let sized = make_span(options.sizing_classes(base), [group], options~)
   let multiplier = options.size_multiplier / base.size_multiplier
@@ -183,7 +188,9 @@ fn build_node(node : @katex.ParseNode, options : Options) -> HtmlNode {
       if semisimple {
         make_fragment(inner)
       } else {
-        make_span(["mord"], inner, options~)
+        let group = make_span(["mord"], inner, options~)
+        group.middle = Some(Group)
+        group
       }
     }
     Color(body~, color~, ..) =>
@@ -208,7 +215,7 @@ fn build_node(node : @katex.ParseNode, options : Options) -> HtmlNode {
         options,
       )
     }
-    Font(body~, font~, ..) => build_group(body, { ..options, font, })
+    Font(body~, font~, ..) => build_node(body, { ..options, font, })
     Text(body~, font~, ..) => {
       let new_options = text_options(font, options)
       make_span(
@@ -242,35 +249,13 @@ fn build_node(node : @katex.ParseNode, options : Options) -> HtmlNode {
       anchor.set_attribute("href", href)
       anchor
     }
-    Html(attributes~, body~, ..) => {
-      let classes = ["enclosing"]
-      if attributes.get("class") is Some(value) {
-        let mut word = ""
-        for ch in value.to_array() {
-          if ch.is_whitespace() {
-            if word != "" {
-              classes.push(word)
-              word = ""
-            }
-          } else {
-            word += ch.to_string()
-          }
-        }
-        if word != "" {
-          classes.push(word)
-        }
-      }
+    Html(tag~, attributes~, body~, ..) => {
       let span = make_span(
-        classes,
+        [],
         build_expression(body, options, real_group=false),
         options~,
       )
-      for key, value in attributes {
-        if key != "class" {
-          span.set_attribute(key, value)
-        }
-      }
-      span
+      { ..span, kind: tag.name(), html_attributes: Some(attributes), }
     }
     Internal(..) | EnvironmentEnd(..) => make_fragment([])
     _ => {
@@ -292,21 +277,27 @@ fn sizing_group(
   base : Options,
 ) -> HtmlNode {
   let inner = build_expression(nodes, options, real_group=false)
-  let multiplier = options.size_multiplier / base.size_multiplier
   for node in inner {
-    if node.classes.search("katex-sizing") is Some(position) {
-      if node.classes[position + 1] == "reset-size\{options.size}" {
-        node.classes[position + 1] = "reset-size\{base.size}"
-      }
-    } else {
-      for class_name in options.sizing_classes(base) {
-        node.classes.push(class_name)
-      }
-    }
-    node.height *= multiplier
-    node.depth *= multiplier
+    apply_sizing(node, options, base)
   }
   make_fragment(inner)
+}
+
+///|
+fn apply_sizing(node : HtmlNode, options : Options, base : Options) -> Unit {
+  // Nested sizing groups flatten into a single change of CSS em units.
+  let inner = node.sizing.map_or(options, pair => pair.0)
+  node.sizing = Some((inner, base))
+  if node.classes.search("katex-sizing") is Some(position) {
+    if node.classes[position + 1] == "reset-size\{options.size}" {
+      node.classes[position + 1] = "reset-size\{base.size}"
+    }
+  } else {
+    node.classes.append(options.sizing_classes(base))
+  }
+  let multiplier = options.size_multiplier / base.size_multiplier
+  node.height *= multiplier
+  node.depth *= multiplier
 }
 
 ///|

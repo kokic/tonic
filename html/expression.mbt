@@ -9,7 +9,7 @@ fn build_expression(
 ) -> Array[HtmlNode] {
   let groups : Array[HtmlNode] = []
   for node in nodes {
-    let output = build_group(node, options)
+    let output = build_node(node, options)
     if output.kind == "fragment" {
       for child in output.children {
         groups.push(child)
@@ -20,64 +20,78 @@ fn build_expression(
   }
   try_combine_chars(groups)
   guard real_group else { groups }
-  let glue_options = match nodes {
-    [Sizing(size~, ..)] => options.with_size(size)
-    [Styling(style~, ..)] => options.with_style(style_id(style))
-    _ => options
-  }
-  let visits : Array[(HtmlNode, Array[HtmlNode], Int32)] = []
-  collect_spacing_nodes(groups, visits)
-  let left = make_span([surrounding_left], [])
-  let right = make_span([surrounding_right], [])
-  let mut previous = left
-  for (node, _, _) in visits {
-    if !node.has_class("mspace") {
-      cancel_binary(previous, node)
-      previous = node
-    } else if root && node.has_class("katex-newline") {
-      previous = make_span(["leftmost"], [])
-    }
-  }
-  cancel_binary(previous, right)
-  let insertions : Array[(Array[HtmlNode], Int32, HtmlNode)] = []
-  let mut previous = left
-  let mut insert_parent = groups
-  let mut insert_index = 0
-  for (node, parent, index) in visits {
-    if !node.has_class("mspace") {
-      if implicit_glue(previous, node, glue_options) is Some(glue) {
-        insertions.push((insert_parent, insert_index, glue))
-      }
-      previous = node
-    } else if root && node.has_class("katex-newline") {
-      previous = make_span(["leftmost"], [])
-    }
-    insert_parent = parent
-    insert_index = index + 1
-  }
-  if implicit_glue(previous, right, glue_options) is Some(glue) {
-    insertions.push((insert_parent, insert_index, glue))
-  }
-  // Applying insertions from right to left preserves each recorded index.
-  for i = insertions.length() - 1; i >= 0; i = i - 1 {
-    let (parent, index, glue) = insertions[i]
-    parent.insert(index, glue)
-  }
+  space_expression(
+    groups,
+    options,
+    root~,
+    surrounding_left~,
+    surrounding_right~,
+  )
   groups
 }
 
 ///|
-fn collect_spacing_nodes(
-  nodes : Array[HtmlNode],
-  visits : Array[(HtmlNode, Array[HtmlNode], Int32)],
+priv struct GluePosition {
+  parent : Array[HtmlNode]
+  index : Int32
+  container : Options
+}
+
+///|
+fn space_expression(
+  groups : Array[HtmlNode],
+  options : Options,
+  root~ : Bool = false,
+  surrounding_left~ : String = "leftmost",
+  surrounding_right~ : String = "rightmost",
 ) -> Unit {
-  for index, node in nodes {
-    if node.kind == "fragment" ||
-      node.kind == "a" ||
-      (node.kind == "span" && node.has_class("enclosing")) {
-      collect_spacing_nodes(node.children, visits)
-    } else {
-      visits.push((node, nodes, index))
+  let gaps : Array[(HtmlNode, HtmlNode, Options, GluePosition)] = []
+  let mut previous = make_span([surrounding_left], [])
+  let mut previous_size = options.size
+  fn visit(node : HtmlNode, current : Options, pos : GluePosition) -> Unit {
+    let active = node.sizing.map_or(current, pair => pair.0)
+    if node.is_transparent() {
+      // Only the gap before the first atom crosses this wrapper's boundary.
+      let start = gaps.length()
+      for i, child in node.children {
+        if gaps.length() == start {
+          visit(child, active, pos)
+        } else {
+          visit(child, active, {
+            parent: node.children,
+            index: i,
+            container: active,
+          })
+        }
+      }
+    } else if !node.has_class("mspace") {
+      cancel_binary(previous, node)
+      // The atoms' shared size (or the real group's size at a transition)
+      // determines the gap. Its DOM position only determines the CSS em.
+      let shared = if previous_size == active.size { active } else { options }
+      gaps.push((previous, node, shared, pos))
+      previous = node
+      previous_size = active.size
+    } else if root && node.has_class("katex-newline") {
+      previous = make_span(["leftmost"], [])
+    }
+  }
+  for i, node in groups {
+    visit(node, options, { parent: groups, index: i, container: options, })
+  }
+  visit(make_span([surrounding_right], []), options, {
+    parent: groups,
+    index: groups.length(),
+    container: options,
+  })
+  // A later atom can cancel an earlier mbin. Insert in reverse to keep indices valid.
+  for i = gaps.length() - 1; i >= 0; i = i - 1 {
+    let (left, right, shared, pos) = gaps[i]
+    if implicit_glue(left, right, shared) is Some(glue) {
+      if shared.size != pos.container.size {
+        apply_sizing(glue, shared, pos.container)
+      }
+      pos.parent.insert(pos.index, glue)
     }
   }
 }

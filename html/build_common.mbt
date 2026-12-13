@@ -180,14 +180,15 @@ fn try_combine_chars(chars : Array[HtmlNode]) -> Unit {
   while i + 1 < chars.length() {
     let previous = chars[i]
     let next = chars[i + 1]
+    // Only ordinary runs can coalesce before spacing. Two punctuation or
+    // operator atoms may need glue or binary cancellation between them.
     let compatible = previous.kind == "symbol" &&
       next.kind == "symbol" &&
+      previous.classes is ["mord", _, ..] &&
       class_string(previous.classes) == class_string(next.classes) &&
       previous.skew == next.skew &&
       previous.max_font_size == next.max_font_size &&
       !(previous.italic != 0.0 && previous.has_class("mathnormal")) &&
-      !(previous.classes.length() == 1 &&
-      (previous.classes[0] == "mbin" || previous.classes[0] == "mord")) &&
       same_styles(previous.style, next.style)
     if compatible {
       previous.text = previous.text + next.text
