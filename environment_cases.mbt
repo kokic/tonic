@@ -1,22 +1,17 @@
 ///|
-fn cases_columns() -> Array[ArrayColumn] {
-  [
-    AlignColumn(alignment="l", pre_gap=Some(0.0), post_gap=Some(1.0)),
-    AlignColumn(alignment="l", pre_gap=Some(0.0), post_gap=Some(0.0)),
-  ]
-}
-
-///|
 fn cases_environment_handler(
   context : EnvironmentContext,
   _ : Array[ParseNode],
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   let array = context.parser.parse_array_environment({
-    columns: Some(cases_columns()),
+    columns: Some([
+      AlignColumn(alignment="l", pre_gap=Some(0.0), post_gap=Some(1.0)),
+      AlignColumn(alignment="l", pre_gap=Some(0.0), post_gap=Some(0.0)),
+    ]),
     array_stretch: Some(1.2),
     hskip_before_and_after: false,
-    cell_style: if context.env_name == "dcases" || context.env_name == "drcases" {
+    cell_style: if context.env_name is ("dcases" | "drcases") {
       DisplayStyle
     } else {
       TextStyle
@@ -29,13 +24,15 @@ fn cases_environment_handler(
     add_jot: false,
     column_separation_type: None,
   })
-  let right_brace = context.env_name == "rcases" ||
-    context.env_name == "drcases"
+  let (left, right) = match context.env_name {
+    "rcases" | "drcases" => (".", "\\}")
+    _ => ("\\{", ".")
+  }
   LeftRight(
     mode=context.parser.mode,
     body=[array],
-    left=if right_brace { "." } else { "\\{" },
-    right=if right_brace { "\\}" } else { "." },
+    left~,
+    right~,
     right_color=None,
   )
 }

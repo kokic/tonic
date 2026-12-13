@@ -31,28 +31,23 @@ fn Parser::parse_arguments(
         opt_args.get(optional_index) is Some(None) => PrimitiveArg
       None => OriginalArg
     }
-    match
-      self.parse_group_of_type("argument to '\{func}'", arg_type, optional) {
-      None if optional => {
-        opt_args.push(None)
-        continue
-      }
-      None =>
-        raise InternalInvariant(
-          message="Null mandatory function argument after parser validation",
-        )
-      Some(arg) if optional => {
-        opt_args.push(Some(arg))
-        continue
-      }
-      Some(arg) => {
-        args.push(arg)
-        continue
-      }
+    let arg = self.parse_group_of_type(
+      "argument to '\{func}'",
+      arg_type,
+      optional,
+    )
+    if optional {
+      opt_args.push(arg)
+      continue
     }
-  } nobreak {
-    (args, opt_args)
+    guard arg is Some(value) else {
+      raise InternalInvariant(
+        message="Null mandatory function argument after parser validation",
+      )
+    }
+    args.push(value)
   }
+  (args, opt_args)
 }
 
 ///|
@@ -100,7 +95,7 @@ fn Parser::parse_primitive_group(
       loc=None,
     )
   }
-  guard self.parse_group(name, None) is Some(EmitAtom(group)) else {
+  guard self.parse_group(Some(name), None) is Some(group) else {
     let token = self.peek()
     raise InvalidArgument(message="Expected group as \{name}", loc=token.loc)
   }
@@ -113,19 +108,13 @@ fn Parser::parse_argument_group(
   optional : Bool,
   mode : Mode?,
 ) -> ParseNode? raise ParseFailure {
-  match self.raw().scan_argument(optional) {
-    None => None
-    Some(arg_token) => {
-      let outer_mode = self.mode
-      if mode is Some(argument_mode) {
-        self.switch_mode(argument_mode)
-      }
-      defer self.switch_mode(outer_mode)
-      self.gullet.begin_group()
-      defer self.gullet.end_group()
-      let body = self.parse_expression(break_on_token_text="EOF")
-      self.expect("EOF")
-      Some(OrdGroup(mode=self.mode, loc=arg_token.loc, body~, semisimple=false))
-    }
-  }
+  guard self.raw().scan_argument(optional) is Some(token) else { None }
+  let outer_mode = self.mode
+  self.switch_mode(mode.unwrap_or(outer_mode))
+  defer self.switch_mode(outer_mode)
+  self.gullet.begin_group()
+  defer self.gullet.end_group()
+  let body = self.parse_expression(break_on_token_text="EOF")
+  self.expect("EOF")
+  Some(OrdGroup(mode=self.mode, loc=token.loc, body~, semisimple=false))
 }

@@ -215,25 +215,18 @@ fn layout_sqrt(
   let image_shift = image.height - inner.height - clearance - rule_width
   inner.set_style("paddingLeft", make_em(advance))
   let body = make_vlist(
-    "firstBaseline",
-    0.0,
-    [
-      vlist_elem(inner, wrapper_classes=["svg-align"]),
+    FirstBaseline(vlist_elem(inner, wrapper_classes=["svg-align"]), [
       VKern(-(inner.height + image_shift)),
-      vlist_elem(image),
+      VElem(vlist_elem(image)),
       VKern(rule_width),
-    ],
-    options,
+    ]),
   )
   match index {
     None => make_span(["mord", "sqrt"], [body], options~)
     Some(index) => {
       let root = build_group(index, options.with_style(6), base_options=options)
       let root_vlist = make_vlist(
-        "shift",
-        -0.6 * (body.height - body.depth),
-        [vlist_elem(root)],
-        options,
+        Shift(-0.6 * (body.height - body.depth), vlist_elem(root)),
       )
       make_span(
         ["mord", "sqrt"],
@@ -316,13 +309,10 @@ fn layout_fraction(
         den_shift = den_shift + 0.5 * (clearance - candidate)
       }
       make_vlist(
-        "individualShift",
-        0.0,
-        [
+        IndividualShift([
           vlist_elem(denominator, shift=den_shift),
           vlist_elem(numerator, shift=-num_shift),
-        ],
-        options,
+        ]),
       )
     }
     Some(rule) => {
@@ -342,14 +332,11 @@ fn layout_fraction(
           )
       }
       make_vlist(
-        "individualShift",
-        0.0,
-        [
+        IndividualShift([
           vlist_elem(denominator, shift=den_shift),
           vlist_elem(rule, shift=-(axis - 0.5 * rule_width)),
           vlist_elem(numerator, shift=-num_shift),
-        ],
-        options,
+        ]),
       )
     }
   }
@@ -412,34 +399,16 @@ fn layout_line(
     options,
   )
   let thickness = options.metric("defaultRuleThickness")
+  let line = VElem(vlist_elem(line))
+  let gap = VKern(3.0 * thickness)
   let list = if over {
-    make_vlist(
-      "firstBaseline",
-      0.0,
-      [
-        vlist_elem(inner),
-        VKern(3.0 * thickness),
-        vlist_elem(line),
-        VKern(thickness),
-      ],
-      options,
-    )
+    FirstBaseline(vlist_elem(inner), [gap, line, VKern(thickness)])
   } else {
-    make_vlist(
-      "top",
-      inner.height,
-      [
-        VKern(thickness),
-        vlist_elem(line),
-        VKern(3.0 * thickness),
-        vlist_elem(inner),
-      ],
-      options,
-    )
+    Top(inner.height, [VKern(thickness), line, gap, VElem(vlist_elem(inner))])
   }
   make_span(
     ["mord", if over { "katex-overline" } else { "katex-underline" }],
-    [list],
+    [make_vlist(list)],
     options~,
   )
 }

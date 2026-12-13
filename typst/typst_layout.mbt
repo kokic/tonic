@@ -51,22 +51,19 @@ fn render_sup_sub(
   state : RenderState,
 ) -> String {
   guard base is Some(node) else { return with_scripts("zws", sup, sub, state) }
+  fn attach(base : String, top : String, bottom : String) -> String {
+    "attach(\{base}\{attach_arg(top, sup, state)}\{attach_arg(bottom, sub, state)})"
+  }
   match node {
-    @katex.ParseNode::HorizBrace(label~, base=brace_base, ..) =>
-      render_folded_brace(label, brace_base, sup, sub, state)
-    @katex.ParseNode::XArrow(..) =>
-      "attach(\{render_node(node, state)}\{attach_arg("tr", sup, state)}\{attach_arg("br", sub, state)})"
+    HorizBrace(..) => attach(render_node(node, state), "t", "b")
+    XArrow(..) => attach(render_node(node, state), "tr", "br")
     // `\dddot`/`\ddddot` expand to
     // `\overset{\raisebox{-0.1ex}{\normalsize ...}}{x}`; recognize that
     // shape and emit the native dot accents instead of the generic
     // `attach` fallback.
-    @katex.ParseNode::Op(
-      content=@katex.OperatorContent::BodyOperator(body),
-      limits=true,
-      ..
-    ) if sup.map_or(None, dddot_dots) is Some(count) =>
+    Op(content=BodyOperator(body), limits=true, ..) if sup.bind(dddot_dots) is Some(count) =>
       "accent(\{wrap_arg(render_nodes(body, state))}, \{dddot_symbol(count)})"
-    @katex.ParseNode::Op(always_handle_sup_sub=true, limits~, ..) => {
+    Op(always_handle_sup_sub=true, limits~, ..) => {
       let base = render_node(node, state)
       let positioned = if !limits {
         "scripts(\{base})"
@@ -77,37 +74,18 @@ fn render_sup_sub(
       }
       with_scripts(positioned, sup, sub, state)
     }
-    @katex.ParseNode::Op(
-      content=@katex.OperatorContent::BodyOperator(_),
-      limits=true,
-      ..
-    ) => render_sup_attach(node, sup, sub, state)
-    @katex.ParseNode::OperatorName(limits=true, ..) =>
-      render_sup_attach(node, sup, sub, state)
+    // `attach` alone would place the limits next to the operator.
+    Op(content=BodyOperator(_), limits=true, ..) | OperatorName(limits=true, ..) =>
+      with_scripts("limits(\{render_node(node, state)})", sup, sub, state)
     _ => {
-      let base = render_node(node, state)
-      // A postfix script binds to the last atom of an infix fraction or
-      // flattened group. `attach` takes the whole base without visible parens.
-      if contains_script_separator(base) || base.has_suffix("'") {
-        "attach(\{wrap_arg(base)}\{attach_arg("t", sup, state)}\{attach_arg("b", sub, state)})"
-      } else {
-        with_scripts(base, sup, sub, state)
+      let base = Operand(render_node(node, state))
+      // A postfix script binds only to the last atom of a flattened group.
+      guard base.group_script || base.text.has_suffix("'") else {
+        with_scripts(base.text, sup, sub, state)
       }
+      attach(base.as_arg(), "t", "b")
     }
   }
-}
-
-///|
-/// `\overset`/`\underset`/`\operatorname*` attach their scripts as limits
-/// above/below the operator. `limits(...)` is required: a plain `attach`
-/// would only place the scripts next to the base without limit placement.
-fn render_sup_attach(
-  base : @katex.ParseNode,
-  sup : @katex.ParseNode?,
-  sub : @katex.ParseNode?,
-  state : RenderState,
-) -> String {
-  with_scripts("limits(\{render_node(base, state)})", sup, sub, state)
 }
 
 ///|
@@ -144,41 +122,8 @@ fn script_marks(
 /// multiple items (a top-level space means the operand spans several atoms and
 /// would otherwise bind only the first one).
 fn wrap_script(content : String) -> String {
-  if contains_script_separator(content) {
-    "(\{content})"
-  } else {
-    content
-  }
-}
-
-///|
-fn contains_script_separator(text : String) -> Bool {
-  contains_top_level_char(text, is_script_separator)
-}
-
-///|
-fn is_script_separator(c : Char) -> Bool {
-  c == ' ' ||
-  c == '=' ||
-  c == ',' ||
-  c == ';' ||
-  c == ':' ||
-  c == '^' ||
-  c == '_'
-}
-
-///|
-/// `\overbrace{x}^{label}` folds into `attach(overbrace(x), t: label)` since
-/// Typst attaches the label relative to the brace.
-fn render_folded_brace(
-  label : String,
-  body : @katex.ParseNode,
-  sup : @katex.ParseNode?,
-  sub : @katex.ParseNode?,
-  state : RenderState,
-) -> String {
-  let brace = horiz_brace_name(label)
-  "attach(\{brace}(\{wrap_arg(render_node(body, state))})\{attach_arg("t", sup, state)}\{attach_arg("b", sub, state)})"
+  guard Operand(content).group_script else { content }
+  "(\{content})"
 }
 
 ///|
@@ -208,13 +153,12 @@ fn render_genfrac(
   let den = render_node(denom, child)
   let left = left_delim.unwrap_or(".")
   let right = right_delim.unwrap_or(".")
-  if has_bar_line {
-    wrap_lr("\{wrap_frac(num)} / \{wrap_frac(den)}", left, right)
-  } else if left == "(" && right == ")" {
-    "binom(\{wrap_arg(num)}, \{wrap_arg(den)})"
-  } else {
-    "vec(\{wrap_arg(num)}, \{wrap_arg(den)}, delim: \{mat_delim(left, right)})"
+  guard !has_bar_line else {
+    return wrap_lr("\{wrap_frac(num)} / \{wrap_frac(den)}", left, right)
   }
+  let args = "\{wrap_arg(num)}, \{wrap_arg(den)}"
+  guard left != "(" || right != ")" else { "binom(\{args})" }
+  "vec(\{args}, delim: \{mat_delim(left, right)})"
 }
 
 ///|
@@ -222,21 +166,8 @@ fn render_genfrac(
 /// top-level `+`/`-`/space (i.e. multiple atoms) need parentheses, since
 /// `a + 1 / b` would parse as `a + (1/b)`.
 fn wrap_frac(content : String) -> String {
-  if contains_top_level_frac_op(content) {
-    "(\{content})"
-  } else {
-    content
-  }
-}
-
-///|
-fn contains_top_level_frac_op(text : String) -> Bool {
-  contains_top_level_char(text, is_frac_separator)
-}
-
-///|
-fn is_frac_separator(c : Char) -> Bool {
-  c == ' ' || c == '+' || c == '-' || c == '='
+  guard Operand(content).group_frac else { content }
+  "(\{content})"
 }
 
 ///|
@@ -249,15 +180,10 @@ fn render_spacing(text : String) -> String {
 
 ///|
 fn render_kern(dimension : @katex.Measurement) -> String {
-  let amount = {
-    guard @backend.em_value(dimension) is Some(em) && dimension.unit == "mu" else {
-      if dimension.unit == "fill" {
-        "1fr"
-      } else {
-        render_measurement(dimension)
-      }
-    }
-    em_string(em)
+  let amount = match dimension.unit {
+    "fill" => "1fr"
+    "mu" if @backend.em_value(dimension) is Some(em) => em_string(em)
+    _ => render_measurement(dimension)
   }
   "#h(\{amount})"
 }

@@ -1,146 +1,97 @@
 ///|
-fn is_ascii_digit_code_unit(code : UInt16) -> Bool {
-  code >= '0' && code <= '9'
-}
-
-///|
 priv enum SizePrefix {
-  Incomplete
+  Start
+  BeforeNumber
+  Integer
+  Fraction
+  BeforeUnit
+  FirstLetter
+  AfterLetter
   Complete
-  Invalid
-}
-
-///|
-fn size_scan_candidate(text : String) -> SizePrefix {
-  // Mirrors KaTeX's anchored regex for every intermediate token prefix.
-  let len = text.length()
-  let mut index = 0
-  if index < len && (text[index] == '+' || text[index] == '-') {
-    index = index + 1
-  }
-  index = text[index:].trim_start(chars=" ").start_offset()
-  guard index < len else { Incomplete }
-  if is_ascii_digit_code_unit(text[index]) {
-    while index < len && is_ascii_digit_code_unit(text[index]) {
-      index = index + 1
-    }
-    if index < len && text[index] == '.' {
-      index = index + 1
-      while index < len && is_ascii_digit_code_unit(text[index]) {
-        index = index + 1
-      }
-    }
-  } else if text[index] == '.' {
-    index = index + 1
-    while index < len && is_ascii_digit_code_unit(text[index]) {
-      index = index + 1
-    }
-  } else {
-    return Invalid
-  }
-  index = text[index:].trim_start(chars=" ").start_offset()
-  let unit_start = index
-  while index < len && text[index] >= 'a' && text[index] <= 'z' {
-    index = index + 1
-  }
-  let letters = index - unit_start
-  guard letters <= 2 && text[index:].trim_start(chars=" ").is_empty() else {
-    Invalid
-  }
-  if letters == 2 {
-    Complete
-  } else {
-    Incomplete
-  }
 }
 
 ///|
 fn Parser::parse_size_regex_group(self : Parser) -> Token raise ParseFailure {
   let first_token = self.peek()
-  let mut text = ""
+  let text = StringBuilder()
+  let mut prefix = SizePrefix::Start
   for ;; {
     let token = self.peek()
-    let candidate = text + token.text
-    match size_scan_candidate(candidate) {
-      Invalid =>
-        raise InvalidArgument(
-          message="Invalid size: '\{if text.is_empty() { token.text } else { text }}'",
-          loc=first_token.loc,
-        )
-      Incomplete => {
-        self.consume()
-        text = candidate
+    // A prefix may have a decimal point but no digits yet. Only commit whole
+    // tokens, so an invalid continuation is excluded from the diagnostic.
+    for c in token.text {
+      prefix = match (prefix, c) {
+        (Start, '+' | '-') | (Start | BeforeNumber, ' ') => BeforeNumber
+        (Start | BeforeNumber | Integer, '0'..<='9') => Integer
+        (Start | BeforeNumber | Integer, '.') | (Fraction, '0'..<='9') =>
+          Fraction
+        (Integer | Fraction | BeforeUnit, ' ') => BeforeUnit
+        (Integer | Fraction | BeforeUnit, 'a'..<='z') => FirstLetter
+        (FirstLetter | AfterLetter, ' ') => AfterLetter
+        (FirstLetter, 'a'..<='z') | (Complete, ' ') => Complete
+        _ => {
+          let invalid = if text.is_empty() {
+            token.text
+          } else {
+            text.to_string()
+          }
+          raise InvalidArgument(
+            message="Invalid size: '\{invalid}'",
+            loc=first_token.loc,
+          )
+        }
       }
-      Complete => {
-        // The next argument may be raw; do not expand its first token.
-        self.consume()
-        break first_token.range(token, candidate)
-      }
+    }
+    self.consume()
+    text.write_string(token.text)
+    // The next argument may be raw; do not expand its first token.
+    if prefix is Complete {
+      break first_token.range(token, text.to_string())
     }
   }
 }
 
 ///|
-fn parse_decimal(text : String) -> Double raise ParseFailure {
-  @string.from_str(text) catch {
+const SIZE_NUMBER = re"([+\-] *)?([0-9]+(\.[0-9]*)?|\.[0-9]+)"
+
+///|
+priv enum ParsedSize {
+  Measured(Measurement)
+  InvalidUnit(StringView)
+  InvalidSize
+}
+
+///|
+fn parse_size_measurement(
+  text : StringView,
+  bare_unit? : StringView,
+) -> ParsedSize raise ParseFailure {
+  // KaTeX searches for a measurement anywhere, but a bare number must fill
+  // the entire graphics option.
+  let (digits, unit) = lexmatch text {
+    (
+      (SIZE_NUMBER as digits) +
+      re" *" +
+      (re"[a-z]{2}" as unit),
+      before=_,
+      after=_,
+    ) => (digits, unit)
+    re"^" + SIZE_NUMBER + re"$" => {
+      guard bare_unit is Some(unit) else { return InvalidSize }
+      (text, unit)
+    }
+    _ => return InvalidSize
+  }
+  let digits = match digits {
+    ['+' | '-', ' ', .. rest] => digits[:1] + rest.trim_start(chars=" ")
+    _ => digits
+  }
+  let number = @string.parse_double(digits) catch {
     _ =>
       raise InternalInvariant(
-        message="Validated size number failed Double conversion: \{text}",
+        message="Validated size number failed Double conversion: \{digits}",
       )
   }
-}
-
-///|
-fn parse_size_measurement(text : String) -> Measurement? raise ParseFailure {
-  // KaTeX's final measurement regex is intentionally unanchored.
-  let len = text.length()
-  for start in 0..<len {
-    let mut index = start
-    let number_builder = StringBuilder()
-    if text[index] == '+' || text[index] == '-' {
-      number_builder.write_string(
-        text.unsafe_substring(start=index, end=index + 1),
-      )
-      index = index + 1
-      index = text[index:].trim_start(chars=" ").start_offset()
-    }
-    let number_start = index
-    while index < len && is_ascii_digit_code_unit(text[index]) {
-      number_builder.write_string(
-        text.unsafe_substring(start=index, end=index + 1),
-      )
-      index = index + 1
-    }
-    let digits_before_dot = index - number_start
-    let mut digits_after_dot = 0
-    if index < len && text[index] == '.' {
-      number_builder.write_string(".")
-      index = index + 1
-      let fraction_start = index
-      while index < len && is_ascii_digit_code_unit(text[index]) {
-        number_builder.write_string(
-          text.unsafe_substring(start=index, end=index + 1),
-        )
-        index = index + 1
-      }
-      digits_after_dot = index - fraction_start
-    }
-    guard digits_before_dot > 0 || digits_after_dot > 0 else { continue }
-    index = text[index:].trim_start(chars=" ").start_offset()
-    guard index + 2 <= len else { continue }
-    let first = text[index]
-    let second = text[index + 1]
-    guard first >= 'a' && first <= 'z' && second >= 'a' && second <= 'z' else {
-      continue
-    }
-    let unit = text.unsafe_substring(start=index, end=index + 2)
-    return Some({ number: parse_decimal(number_builder.to_string()), unit, })
-  }
-  None
-}
-
-///|
-fn valid_size_unit(unit : String) -> Bool {
   match unit {
     "pt"
     | "mm"
@@ -156,8 +107,8 @@ fn valid_size_unit(unit : String) -> Bool {
     | "px"
     | "ex"
     | "em"
-    | "mu" => true
-    _ => false
+    | "mu" => Measured({ number, unit: unit.to_owned(), })
+    _ => InvalidUnit(unit)
   }
 }
 
@@ -183,24 +134,21 @@ fn Parser::parse_size_group(
   } else {
     self.parse_string_group(optional)
   }
-  match parsed {
-    None => None
-    Some(token) => {
-      let mut text = token.text
-      let is_blank = !optional && text.is_empty()
-      if is_blank {
-        text = "0pt"
-      }
-      guard parse_size_measurement(text) is Some(value) else {
-        raise InvalidArgument(message="Invalid size: '\{text}'", loc=token.loc)
-      }
-      guard valid_size_unit(value.unit) else {
+  guard parsed is Some(token) else { return None }
+  let is_blank = !optional && token.text.is_empty()
+  let value = if is_blank {
+    { number: 0.0, unit: "pt", }
+  } else {
+    match parse_size_measurement(token.text) {
+      Measured(value) => value
+      InvalidUnit(unit) =>
+        raise InvalidArgument(message="Invalid unit: '\{unit}'", loc=token.loc)
+      InvalidSize =>
         raise InvalidArgument(
-          message="Invalid unit: '\{value.unit}'",
+          message="Invalid size: '\{token.text}'",
           loc=token.loc,
         )
-      }
-      Some(Size(mode=self.mode, value~, is_blank~))
     }
   }
+  Some(Size(mode=self.mode, value~, is_blank~))
 }

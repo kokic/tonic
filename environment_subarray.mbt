@@ -1,15 +1,13 @@
 ///|
 fn subarray_columns(arg : ParseNode) -> Array[ArrayColumn] raise ParseFailure {
   let columns = array_columns(arg, "subarray")
-  guard columns.length() <= 1 else {
-    raise InvalidArgument(
-      message="{subarray} can contain only one column",
-      loc=None,
-    )
-  }
   match columns {
-    [] => columns
-    [AlignColumn(alignment="l" | "c", ..)] => columns
+    [] | [AlignColumn(alignment="l" | "c", ..)] => columns
+    [_, _, ..] =>
+      raise InvalidArgument(
+        message="{subarray} can contain only one column",
+        loc=None,
+      )
     _ =>
       raise InvalidArgument(
         message="Unknown column alignment in subarray",

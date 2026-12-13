@@ -26,14 +26,14 @@ fn render_extra_node(node : @katex.ParseNode, options : Options) -> HtmlNode? {
         let body = build_group(body, options)
         let axis = options.metric("axisHeight")
         let shift = 0.5 * (body.height - axis - (body.depth + axis))
-        make_vlist("shift", shift, [vlist_elem(body)], options)
+        make_vlist(Shift(shift, vlist_elem(body)))
       }
       RaiseBox(dy~, body~, ..) =>
         make_vlist(
-          "shift",
-          -calculate_size(dy, options),
-          [vlist_elem(build_group(body, options))],
-          options,
+          Shift(
+            -calculate_size(dy, options),
+            vlist_elem(build_group(body, options)),
+          ),
         )
       ReflectBox(body~, ..) =>
         make_span(
@@ -48,7 +48,7 @@ fn render_extra_node(node : @katex.ParseNode, options : Options) -> HtmlNode? {
       Lap(alignment~, body~, ..) => extra_lap(alignment, body, options)
       Pmb(mclass~, body~, ..) => {
         let result = make_span(
-          [extra_mclass(mclass)],
+          [atom_class(mclass)],
           build_expression(body, options),
           options~,
         )
@@ -96,7 +96,7 @@ fn render_extra_node(node : @katex.ParseNode, options : Options) -> HtmlNode? {
         result
       }
       CdLabel(side~, label~, ..) => {
-        let result = extra_wrap_fragment(
+        let result = layout_wrap_fragment(
           build_group(
             label,
             options.with_style(style_sup(options.style)),
@@ -111,7 +111,7 @@ fn render_extra_node(node : @katex.ParseNode, options : Options) -> HtmlNode? {
         result
       }
       CdParent(fragment~, ..) => {
-        let result = extra_wrap_fragment(
+        let result = layout_wrap_fragment(
           build_group(fragment, options),
           options,
         )
@@ -178,57 +178,33 @@ fn render_extra_node(node : @katex.ParseNode, options : Options) -> HtmlNode? {
 }
 
 ///|
-fn extra_wrap_fragment(node : HtmlNode, options : Options) -> HtmlNode {
-  if node.kind == "fragment" {
-    make_span([], [node], options~)
-  } else {
-    node
-  }
-}
-
-///|
-fn extra_mclass(family : @katex.AtomFamily) -> String {
-  match family {
-    Mord => "mord"
-    Mop => "mop"
-    Mbin => "mbin"
-    Mrel => "mrel"
-    Mopen => "mopen"
-    Mclose => "mclose"
-    Mpunct => "mpunct"
-    Minner => "minner"
-  }
-}
-
-///|
 fn extra_smash(
   body : @katex.ParseNode,
   smash_height : Bool,
   smash_depth : Bool,
   options : Options,
 ) -> HtmlNode {
-  let node = make_span([], [build_group(body, options)])
-  guard smash_height || smash_depth else { return node }
-  if smash_height {
-    node.height = 0.0
-  }
-  if smash_depth {
-    node.depth = 0.0
-  }
-  guard !(smash_height && smash_depth) else {
-    return make_span(["mord", "katex-smash"], [node], options~)
-  }
-  for child in node.children {
-    if smash_height {
+  let child = build_group(body, options)
+  let node = make_span([], [child])
+  match (smash_height, smash_depth) {
+    (false, false) => return node
+    (true, true) => {
+      node.height = 0.0
+      node.depth = 0.0
+      return make_span(["mord", "katex-smash"], [node], options~)
+    }
+    (true, false) => {
+      node.height = 0.0
       child.height = 0.0
     }
-    if smash_depth {
+    (false, true) => {
+      node.depth = 0.0
       child.depth = 0.0
     }
   }
   make_span(
     ["mord"],
-    [make_vlist("firstBaseline", 0.0, [vlist_elem(node)], options)],
+    [make_vlist(FirstBaseline(vlist_elem(node), []))],
     options~,
   )
 }

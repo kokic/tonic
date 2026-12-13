@@ -19,12 +19,6 @@ fn MacroDefinition::text(expansion : String) -> MacroDefinition {
 }
 
 ///|
-#warnings("-unused_value")
-fn MacroDefinition::expansion(expansion : MacroExpansion) -> MacroDefinition {
-  Expansion(expansion)
-}
-
-///|
 pub fn MacroExpansion::make(
   tokens : Array[Token],
   num_args~ : Int32 = 0,

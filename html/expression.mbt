@@ -11,9 +11,7 @@ fn build_expression(
   for node in nodes {
     let output = build_node(node, options)
     if output.kind == "fragment" {
-      for child in output.children {
-        groups.push(child)
-      }
+      groups.append(output.children)
     } else {
       groups.push(output)
     }
@@ -54,15 +52,12 @@ fn space_expression(
       // Only the gap before the first atom crosses this wrapper's boundary.
       let start = gaps.length()
       for i, child in node.children {
-        if gaps.length() == start {
-          visit(child, active, pos)
+        let position = if gaps.length() == start {
+          pos
         } else {
-          visit(child, active, {
-            parent: node.children,
-            index: i,
-            container: active,
-          })
+          { parent: node.children, index: i, container: active, }
         }
+        visit(child, active, position)
       }
     } else if !node.has_class("mspace") {
       cancel_binary(previous, node)
@@ -85,14 +80,12 @@ fn space_expression(
     container: options,
   })
   // A later atom can cancel an earlier mbin. Insert in reverse to keep indices valid.
-  for i = gaps.length() - 1; i >= 0; i = i - 1 {
-    let (left, right, shared, pos) = gaps[i]
-    if implicit_glue(left, right, shared) is Some(glue) {
-      if shared.size != pos.container.size {
-        apply_sizing(glue, shared, pos.container)
-      }
-      pos.parent.insert(pos.index, glue)
+  for (left, right, shared, pos) in gaps.rev_iter() {
+    guard implicit_glue(left, right, shared) is Some(glue) else { continue }
+    if shared.size != pos.container.size {
+      apply_sizing(glue, shared, pos.container)
     }
+    pos.parent.insert(pos.index, glue)
   }
 }
 
@@ -103,20 +96,12 @@ fn node_class(node : HtmlNode) -> String {
 
 ///|
 fn cancel_binary(previous : HtmlNode, node : HtmlNode) -> Unit {
-  let prev_type = node_class(previous)
-  let current_type = node_class(node)
-  let right_cancels = match current_type {
-    "rightmost" | "mrel" | "mclose" | "mpunct" => true
-    _ => false
-  }
-  let left_cancels = match prev_type {
-    "leftmost" | "mbin" | "mopen" | "mrel" | "mop" | "mpunct" => true
-    _ => false
-  }
-  if prev_type == "mbin" && right_cancels {
-    previous.classes[0] = "mord"
-  } else if current_type == "mbin" && left_cancels {
-    node.classes[0] = "mord"
+  match (node_class(previous), node_class(node)) {
+    ("mbin", "rightmost" | "mrel" | "mclose" | "mpunct") =>
+      previous.classes[0] = "mord"
+    ("leftmost" | "mbin" | "mopen" | "mrel" | "mop" | "mpunct", "mbin") =>
+      node.classes[0] = "mord"
+    _ => ()
   }
 }
 
@@ -132,17 +117,11 @@ fn implicit_glue(
     node.has_class("mtight"),
     { thin: "3", operator: "3", medium: "4", thick: "5", },
   )
-  amount.map(amount => {
-    make_glue(
-      {
-        number: match amount {
-          "3" => 3.0
-          "4" => 4.0
-          _ => 5.0
-        },
-        unit: "mu",
-      },
-      options,
-    )
-  })
+  let number = match amount {
+    Some("3") => 3.0
+    Some("4") => 4.0
+    Some(_) => 5.0
+    None => return None
+  }
+  Some(make_glue({ number, unit: "mu", }, options))
 }

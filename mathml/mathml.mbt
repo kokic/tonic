@@ -45,35 +45,33 @@ fn render_expression(
   nodes : Array[@katex.ParseNode],
   state : RenderState,
 ) -> Array[MathMlNode] {
-  combine_expression(nodes.map(node => render_node(node, state)))
+  combine_expression(nodes.map(node => render_group(node, state)))
 }
 
 ///|
 fn render_group(node : @katex.ParseNode, state : RenderState) -> MathMlNode {
-  render_node(node, state)
-}
-
-///|
-fn render_node(node : @katex.ParseNode, state : RenderState) -> MathMlNode {
   match node {
     Internal(..) | EnvironmentEnd(..) => element("mrow")
-    Raw(string~, ..) => text_token(string, Text, state)
-    ColorToken(color~, ..) => text_token(color, Text, state)
-    AccentToken(text~, ..) | OperatorToken(text~, ..) =>
-      token("mo", text, state)
-    MathOrd(text~, ..) => token("mi", text, state)
-    TextOrd(text~, mode~, ..) => text_ordinary(text, mode, state)
+    Raw(string=text, ..)
+    | ColorToken(color=text, ..)
+    | Url(url=text, ..)
+    | TextOrd(text~, mode=Text, ..) => token("mtext", text, state)
+    AccentToken(text~, ..)
+    | OperatorToken(text~, ..)
+    | Infix(replace_with=text, ..)
+    | TextOrd(text="\\prime" as text, ..) => token("mo", text, state)
+    TextOrd(text~, ..) if text.any(Char::is_ascii_digit) =>
+      token("mn", text, state)
+    MathOrd(text~, ..) | TextOrd(text~, ..) => token("mi", text, state)
     Atom(text~, family~, ..) => render_atom(text, family, state)
     Spacing(text~, ..) => render_spacing(text)
-    Size(value~, ..) =>
+    Size(value~, ..) | Kern(dimension=value, ..) =>
       element("mspace", attributes=[("width", measurement(value))])
-    Url(url~, ..) => text_token(url, Text, state)
     Styling(body~, style~, reset_font~, ..) =>
       render_styling(body, style, reset_font, state)
     Text(body~, font~, ..) =>
       make_row(render_expression(body, text_state(font, state)))
-    MClass(body~, mclass~, is_character_box~, ..) =>
-      render_mclass(body, mclass, is_character_box, state)
+    MClass(body~, mclass~, ..) => render_mclass(body, mclass, state)
     HBox(body~, ..) =>
       element(
         "mrow",
@@ -91,7 +89,7 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> MathMlNode {
       )
     Href(body~, href~, ..) =>
       make_row(render_expression(body, state)).with_attribute("href", href)
-    Html(body~, ..) | OrdGroup(body~, ..) =>
+    Html(body~, ..) | OrdGroup(body~, ..) | HtmlMathML(mathml=body, ..) =>
       make_row(render_expression(body, state))
     Sqrt(body~, index=None, ..) =>
       element("msqrt", children=[render_group(body, state)])
@@ -100,7 +98,6 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> MathMlNode {
         render_group(body, state),
         render_group(index, { ..state, style: ScriptScriptStyle, }),
       ])
-    Infix(replace_with~, ..) => token("mo", replace_with, state)
     GenFrac(
       numer~,
       denom~,
@@ -178,8 +175,6 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> MathMlNode {
     Middle(delim~, ..) => render_middle(delim)
     LeftRight(body~, left~, right~, right_color~, ..) =>
       render_left_right(body, left, right, right_color, state)
-    Kern(dimension~, ..) =>
-      element("mspace", attributes=[("width", measurement(dimension))])
     Enclose(label~, body~, background_color~, border_color~, ..) =>
       render_enclose(label, body, background_color, border_color, state)
     IncludeGraphics(alt~, width~, height~, totalheight~, src~, ..) =>
@@ -190,7 +185,6 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> MathMlNode {
       add_jot~,
       array_stretch~,
       columns~,
-      row_gaps~,
       hlines_before_row~,
       column_separation_type~,
       tags~,
@@ -199,12 +193,11 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> MathMlNode {
       ..
     ) =>
       render_array(
-        body, columns, array_stretch, row_gaps, hlines_before_row, column_separation_type,
+        body, columns, array_stretch, hlines_before_row, column_separation_type,
         tags, auto_tags, leqno, add_jot, state,
       )
     CdLabel(side~, label~, ..) => render_cd_label(side, label, state)
     Cr(new_line~, size~, ..) => render_cr(new_line, size)
-    HtmlMathML(mathml~, ..) => make_row(render_expression(mathml, state))
     SupSub(base~, sup~, sub~, ..) => render_sup_sub(base, sup, sub, state)
     Accent(label~, is_stretchy~, base~, ..) =>
       render_accent(label, is_stretchy, base, state)

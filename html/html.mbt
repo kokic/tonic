@@ -17,19 +17,16 @@ pub fn render(
   }
   let mathml = render_mathml(nodes, config)
   let html = build_html(body, options).to_markup()
-  let rendered = "<span class=\"katex\">" + mathml + html + "</span>"
-  if config.display_mode {
-    let classes = ["katex-display"]
-    if config.leqno {
-      classes.push("leqno")
-    }
-    if config.fleqn {
-      classes.push("fleqn")
-    }
-    "<span class=\"\{class_string(classes)}\">\{rendered}</span>"
-  } else {
-    rendered
+  let rendered = "<span class=\"katex\">\{mathml}\{html}</span>"
+  guard config.display_mode else { rendered }
+  let classes = ["katex-display"]
+  if config.leqno {
+    classes.push("leqno")
   }
+  if config.fleqn {
+    classes.push("fleqn")
+  }
+  "<span class=\"\{class_string(classes)}\">\{rendered}</span>"
 }
 
 ///|
@@ -53,13 +50,18 @@ fn render_mathml(
 }
 
 ///|
-fn build_unbreakable(children : Array[HtmlNode], options : Options) -> HtmlNode {
-  let body = make_span(["katex-base"], children, options~)
-  let strut = make_span(["katex-strut"], [])
+fn size_strut(strut : HtmlNode, body : HtmlNode) -> Unit {
   strut.set_style("height", make_em(body.height + body.depth))
   if body.depth != 0.0 {
     strut.set_style("vertical-align", make_em(-body.depth))
   }
+}
+
+///|
+fn build_unbreakable(children : Array[HtmlNode], options : Options) -> HtmlNode {
+  let body = make_span(["katex-base"], children, options~)
+  let strut = make_span(["katex-strut"], [])
+  size_strut(strut, body)
   body.children.insert(0, strut)
   body
 }
@@ -72,67 +74,56 @@ fn build_html(nodes : Array[@katex.ParseNode], options : Options) -> HtmlNode {
     _ => (nodes, None)
   }
   let expression = build_expression(nodes, options, root=true)
-  let equation_number = if expression.length() == 2 &&
-    expression[1].has_class("katex-tag") {
-    expression.pop()
-  } else {
-    None
+  let equation_number = match expression {
+    [_, number] if number.has_class("katex-tag") => expression.pop()
+    _ => None
   }
   let children : Array[HtmlNode] = []
   let mut parts : Array[HtmlNode] = []
-  let mut i = 0
-  while i < expression.length() {
-    let node = expression[i]
-    parts.push(node)
-    if node.has_class("mbin") ||
-      node.has_class("mrel") ||
-      node.has_class("allowbreak") {
-      let mut prevent_break = false
-      while i + 1 < expression.length() &&
-            expression[i + 1].has_class("mspace") &&
-            !expression[i + 1].has_class("katex-newline") {
-        i += 1
-        parts.push(expression[i])
-        if expression[i].has_class("nobreak") {
-          prevent_break = true
-        }
-      }
-      if !prevent_break {
-        children.push(build_unbreakable(parts, options))
-        parts = []
-      }
-    } else if node.has_class("katex-newline") {
-      ignore(parts.pop())
-      if !parts.is_empty() {
-        children.push(build_unbreakable(parts, options))
-        parts = []
-      }
-      children.push(node)
-    }
-    i += 1
-  }
-  if !parts.is_empty() {
+  fn flush() -> Unit {
+    guard !parts.is_empty() else { return }
     children.push(build_unbreakable(parts, options))
+    parts = []
   }
+  let mut rest = expression[:]
+  while rest is [node, .. tail] {
+    rest = tail
+    let breakable = node.has_class("mbin") ||
+      node.has_class("mrel") ||
+      node.has_class("allowbreak")
+    if !breakable && node.has_class("katex-newline") {
+      flush()
+      children.push(node)
+      continue
+    }
+    parts.push(node)
+    guard breakable else { continue }
+    let mut prevent_break = false
+    while rest is [space, .. next] &&
+          space.has_class("mspace") &&
+          !space.has_class("katex-newline") {
+      rest = next
+      parts.push(space)
+      prevent_break = prevent_break || space.has_class("nobreak")
+    }
+    if !prevent_break {
+      flush()
+    }
+  }
+  flush()
   let tag_child = tag.map(tag => {
     let child = build_unbreakable(build_expression(tag, options), options)
     child.classes = ["katex-tag"]
     children.push(child)
     child
   })
-  if tag_child is None {
-    if equation_number is Some(number) {
-      children.push(number)
-    }
+  if tag_child is None && equation_number is Some(number) {
+    children.push(number)
   }
   let html = make_span(["katex-html"], children)
   html.set_attribute("aria-hidden", "true")
   if tag_child is Some(child) {
-    let strut = child.children[0]
-    strut.set_style("height", make_em(html.height + html.depth))
-    if html.depth != 0.0 {
-      strut.set_style("vertical-align", make_em(-html.depth))
-    }
+    size_strut(child.children[0], html)
   }
   html
 }
@@ -185,13 +176,10 @@ fn build_node(node : @katex.ParseNode, options : Options) -> HtmlNode {
       make_math_symbol(text, mode, options, [atom_class(family)])
     OrdGroup(body~, semisimple~, ..) => {
       let inner = build_expression(body, options, real_group=!semisimple)
-      if semisimple {
-        make_fragment(inner)
-      } else {
-        let group = make_span(["mord"], inner, options~)
-        group.middle = Some(Group)
-        group
-      }
+      guard !semisimple else { make_fragment(inner) }
+      let group = make_span(["mord"], inner, options~)
+      group.middle = Some(Group)
+      group
     }
     Color(body~, color~, ..) =>
       make_fragment(
@@ -205,15 +193,8 @@ fn build_node(node : @katex.ParseNode, options : Options) -> HtmlNode {
       sizing_group(body, options.with_size(size), options)
     Styling(body~, style~, reset_font~, ..) => {
       let styled = options.with_style(style_id(style))
-      sizing_group(
-        body,
-        if reset_font {
-          { ..styled, font: "", }
-        } else {
-          styled
-        },
-        options,
-      )
+      let styled = if reset_font { { ..styled, font: "", } } else { styled }
+      sizing_group(body, styled, options)
     }
     Font(body~, font~, ..) => build_node(body, { ..options, font, })
     Text(body~, font~, ..) => {
@@ -259,13 +240,12 @@ fn build_node(node : @katex.ParseNode, options : Options) -> HtmlNode {
     }
     Internal(..) | EnvironmentEnd(..) => make_fragment([])
     _ => {
-      guard render_layout_node(node, options) is Some(result) else {
-        guard render_extra_node(node, options) is Some(result) else {
-          abort("Unexpected non-renderable KaTeX parse node")
-        }
+      if render_layout_node(node, options) is Some(result) {
         return result
       }
-      result
+      render_extra_node(node, options).unwrap_or_else(() => {
+        abort("Unexpected non-renderable KaTeX parse node")
+      })
     }
   }
 }
@@ -303,24 +283,21 @@ fn apply_sizing(node : HtmlNode, options : Options, base : Options) -> Unit {
 ///|
 fn text_options(font : String, options : Options) -> Options {
   match font {
-    "\\textrm" | "\\textnormal" =>
-      { ..options, font: "", font_family: "textrm", }
-    "\\textsf" => { ..options, font: "", font_family: "textsf", }
-    "\\texttt" => { ..options, font: "", font_family: "texttt", }
-    "\\textbf" => { ..options, font: "", font_weight: "textbf", }
-    "\\textmd" => { ..options, font: "", font_weight: "textmd", }
-    "\\textit" => { ..options, font: "", font_shape: "textit", }
-    "\\textup" => { ..options, font: "", font_shape: "textup", }
-    "\\emph" =>
-      {
-        ..options,
-        font: "",
-        font_shape: if options.font_shape == "textit" {
-          "textup"
-        } else {
-          "textit"
-        },
+    "\\textnormal" => { ..options, font: "", font_family: "textrm", }
+    "\\textrm" | "\\textsf" | "\\texttt" =>
+      { ..options, font: "", font_family: font[1:].to_owned(), }
+    "\\textbf" | "\\textmd" =>
+      { ..options, font: "", font_weight: font[1:].to_owned(), }
+    "\\textit" | "\\textup" =>
+      { ..options, font: "", font_shape: font[1:].to_owned(), }
+    "\\emph" => {
+      let font_shape = if options.font_shape == "textit" {
+        "textup"
+      } else {
+        "textit"
       }
+      { ..options, font: "", font_shape, }
+    }
     _ => options
   }
 }
@@ -332,27 +309,22 @@ fn render_spacing_node(
   mode : @katex.Mode,
   options : Options,
 ) -> HtmlNode {
-  match text {
-    "\\nobreak" => make_span(["mspace", "nobreak"], [], options~)
-    "\\allowbreak" => make_span(["mspace", "allowbreak"], [], options~)
-    _ => {
-      let class_name = if text == "~" || text == "\\nobreakspace" {
-        "nobreak"
-      } else {
-        ""
-      }
-      if mode == @katex.Mode::Text {
-        let ord = make_ord(node, options)
-        ord.classes.push(class_name)
-        ord
-      } else {
-        make_span(
-          ["mspace", class_name],
-          [make_math_symbol(text, mode, options, [])],
-          options~,
-        )
-      }
-    }
+  let class_name = match text {
+    "\\nobreak" | "\\allowbreak" =>
+      return make_span(["mspace", text[1:].to_owned()], [], options~)
+    "~" | "\\nobreakspace" => "nobreak"
+    _ => ""
+  }
+  if mode == Text {
+    let ord = make_ord(node, options)
+    ord.classes.push(class_name)
+    ord
+  } else {
+    make_span(
+      ["mspace", class_name],
+      [make_math_symbol(text, mode, options, [])],
+      options~,
+    )
   }
 }
 

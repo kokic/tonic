@@ -27,18 +27,14 @@ fn macro_prefix_spec() -> FunctionSpec {
 
 ///|
 fn prefixed_macro_name(prefix : String, next : String) -> String? {
-  let global = prefix == "\\global" || prefix == "\\\\globallong"
+  let global = prefix is ("\\global" | "\\\\globallong")
   match next {
-    "\\global" => Some("\\global")
-    "\\long" => Some(if global { "\\\\globallong" } else { "\\long" })
-    "\\\\globallong" => Some("\\\\globallong")
-    "\\def" => Some(if global { "\\gdef" } else { "\\def" })
-    "\\gdef" => Some("\\gdef")
-    "\\edef" => Some(if global { "\\xdef" } else { "\\edef" })
-    "\\xdef" => Some("\\xdef")
-    "\\let" => Some(if global { "\\\\globallet" } else { "\\let" })
-    "\\futurelet" =>
-      Some(if global { "\\\\globalfuture" } else { "\\futurelet" })
+    "\\global" | "\\\\globallong" | "\\gdef" | "\\xdef" => Some(next)
+    "\\long" => Some(if global { "\\\\globallong" } else { next })
+    "\\def" => Some(if global { "\\gdef" } else { next })
+    "\\edef" => Some(if global { "\\xdef" } else { next })
+    "\\let" => Some(if global { "\\\\globallet" } else { next })
+    "\\futurelet" => Some(if global { "\\\\globalfuture" } else { next })
     _ => None
   }
 }
@@ -78,69 +74,59 @@ fn definition_handler(
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   let name = check_control_sequence(context.parser.next_raw())
-  let (delimiters, count, insert) = scan_definition_parameters(context.parser)
+  let (delimiters, insert) = scan_definition_parameters(context.parser)
   let tokens = expand_definition_body(context, insert)
-  let definition = MacroDefinition::expansion(
-    MacroExpansion::make(tokens, num_args=count, delimiters~),
-  )
+  let num_args = delimiters.length() - 1
+  let definition = MacroExpansion::make(tokens, num_args~, delimiters~)
   context.parser.set_macro(
     name,
-    Some(definition),
-    global=context.func_name == "\\gdef" || context.func_name == "\\xdef",
+    Some(Expansion(definition)),
+    global=context.func_name is ("\\gdef" | "\\xdef"),
   )
   internal_node(context)
 }
 
 ///|
-/// Scans the `#1`/`#2`/... parameter declarations between the macro name and
-/// the opening body brace. Returns the per-parameter delimiter tokens, the
-/// number of parameters, and the `{` token to insert before the body (for
-/// `\def\foo#{...}`).
+/// The prefix occupies slot zero; each `#n` opens slot n for its delimiter.
+/// In `#{`, the brace ends the delimiter and still opens the macro body.
 fn scan_definition_parameters(
   parser : Parser,
-) -> (Array[Array[String]], Int32, Token?) raise ParseFailure {
+) -> (Array[Array[String]], Token?) raise ParseFailure {
   let delimiters : Array[Array[String]] = [[]]
-  let mut count = 0
-  let mut insert : Token? = None
   while parser.peek_raw().text != "{" {
     let token = parser.next_raw()
-    if token.text == "#" {
-      let next = parser.peek_raw()
-      if next.text == "{" {
-        delimiters[count].push("{")
-        insert = Some(next)
-        break
-      }
-      let number = parser.next_raw()
-      guard is_definition_arg_number(number) else {
-        raise InvalidArgument(
-          message="Invalid argument number \"\{number.text}\"",
-          loc=number.loc,
-        )
-      }
-      guard number.text[0].to_int() - ('0' : UInt16).to_int() == count + 1 else {
-        raise InvalidArgument(
-          message="Argument number \"\{number.text}\" out of order",
-          loc=number.loc,
-        )
-      }
-      count = count + 1
-      delimiters.push([])
-    } else if token.text == "EOF" {
+    guard token.text != "EOF" else {
       raise InvalidArgument(
         message="Expected a macro definition",
         loc=token.loc,
       )
-    } else {
-      delimiters[count].push(token.text)
     }
+    let delimiter = delimiters[delimiters.length() - 1]
+    guard token.text == "#" else {
+      delimiter.push(token.text)
+      continue
+    }
+    let next = parser.peek_raw()
+    if next.text == "{" {
+      delimiter.push("{")
+      return (delimiters, Some(next))
+    }
+    let number = parser.next_raw()
+    guard number.text is [digit] && placeholder_number(digit) is Some(index) else {
+      raise InvalidArgument(
+        message="Invalid argument number \"\{number.text}\"",
+        loc=number.loc,
+      )
+    }
+    guard index == delimiters.length() else {
+      raise InvalidArgument(
+        message="Argument number \"\{number.text}\" out of order",
+        loc=number.loc,
+      )
+    }
+    delimiters.push([])
   }
-  (delimiters, count, insert)
-}
-
-///|
-fn is_definition_arg_number(token : Token) -> Bool {
-  token.text.length() == 1 && token.text[0] >= '1' && token.text[0] <= '9'
+  (delimiters, None)
 }
 
 ///|
@@ -154,7 +140,7 @@ fn expand_definition_body(
   if insert is Some(token) {
     tokens.push(token)
   }
-  if context.func_name == "\\edef" || context.func_name == "\\xdef" {
+  if context.func_name is ("\\edef" | "\\xdef") {
     context.parser.expand_tokens(tokens)
   } else {
     tokens
@@ -174,14 +160,14 @@ fn let_spec() -> FunctionSpec {
 
 ///|
 fn let_rhs(parser : Parser) -> Token raise ParseFailure {
-  let mut token = parser.next_raw()
-  if token.text == "=" {
-    token = parser.next_raw()
-    if token.text == " " {
-      token = parser.next_raw()
-    }
+  let token = parser.next_raw()
+  guard token.text == "=" else { token }
+  let rhs = parser.next_raw()
+  if rhs.text == " " {
+    parser.next_raw()
+  } else {
+    rhs
   }
-  token
 }
 
 ///|
@@ -194,7 +180,7 @@ fn assign_let(
   let definition = match context.parser.get_macro(token.text) {
     Some(value) => value
     None =>
-      MacroDefinition::expansion(
+      Expansion(
         MacroExpansion::make(
           [{ ..token, noexpand: true, }],
           unexpandable=!context.parser.is_expandable(token.text),

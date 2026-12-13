@@ -14,10 +14,7 @@ fn Lexer::make(
   input : String,
   report_nonstrict~ : LexerReporter = (_code, _message) => (),
 ) -> Lexer {
-  let lexer : Lexer = { input, offset: 0, catcodes: Map([]), report_nonstrict, }
-  lexer.set_catcode("%", 14)
-  lexer.set_catcode("~", 13)
-  lexer
+  { input, offset: 0, catcodes: { "%": 14, "~": 13 }, report_nonstrict, }
 }
 
 ///|
@@ -41,45 +38,24 @@ fn is_combining_diacritical_mark(c : UInt16) -> Bool {
 }
 
 ///|
-fn is_js_line_terminator(c : UInt16) -> Bool {
-  c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029
-}
-
-///|
-fn verb_end(input : String, start : Int32, starred : Bool) -> Int32? {
-  let prefix = if starred { "\\verb*" } else { "\\verb" }
-  if !input[start:].has_prefix(prefix[:]) {
+fn verb_end(input : StringView) -> Int32? {
+  guard input.strip_prefix("\\verb") is Some(tail) && !tail.is_empty() else {
     return None
   }
-  let delimiter_offset = start + prefix.length()
-  if delimiter_offset >= input.length() {
-    return None
-  }
-  let delimiter = input[delimiter_offset]
-  if !starred && (delimiter == '*' || is_ascii_alphabetic(delimiter)) {
-    return None
-  }
-  for i = delimiter_offset + 1; i < input.length(); i = i + 1 {
-    let c = input[i]
+  guard !is_ascii_alphabetic(tail[0]) else { return None }
+  let argument = tail.strip_prefix("*").unwrap_or(tail)
+  guard !argument.is_empty() else { return None }
+  let delimiter = argument[0]
+  for i in 1..<argument.length() {
+    let c = argument[i]
     if c == delimiter {
-      break Some(i + 1)
-    } else if is_js_line_terminator(c) {
-      break None
+      return Some(argument.start_offset() + i + 1)
     }
-  } nobreak {
-    None
-  }
-}
-
-///|
-fn next_line_start(input : String, offset : Int32) -> Int32? {
-  for i = offset; i < input.length(); i = i + 1 {
-    if input[i] == '\n' {
-      break Some(i + 1)
+    if c is ('\n' | '\r' | 0x2028 | 0x2029) {
+      return None
     }
-  } nobreak {
-    None
   }
+  None
 }
 
 ///|
@@ -101,9 +77,7 @@ fn Lexer::match_token(self : Lexer) -> Token raise ParseFailure {
     raise unexpected_character(input, start)
   }
   // The closing verb delimiter depends on the input and needs a manual scan.
-  let (text, end) = if verb_end(input, start, true) is Some(end) {
-    (input.unsafe_substring(start~, end~), end)
-  } else if verb_end(input, start, false) is Some(end) {
+  let (text, end) = if verb_end(remaining) is Some(end) {
     (input.unsafe_substring(start~, end~), end)
   } else {
     // Preserve KaTeX's ordered alternatives, all anchored at the current offset.
@@ -133,22 +107,15 @@ fn Lexer::lex(self : Lexer) -> Token raise ParseFailure {
       break Token::eof(self.input, self.offset)
     }
     let token = self.match_token()
-    if self.catcodes.get(token.text) == Some(14) {
-      match next_line_start(self.input, self.offset) {
-        Some(offset) => {
-          self.offset = offset
-          continue
-        }
-        None => {
-          self.offset = self.input.length()
-          (self.report_nonstrict)(
-            "commentAtEnd", "% comment has no terminating newline; LaTeX would fail because of commenting the end of math mode (e.g. $)",
-          )
-          continue
-        }
+    guard self.catcodes.get(token.text) == Some(14) else { break token }
+    match self.input[self.offset:].split_once("\n") {
+      Some((_, rest)) => self.offset = rest.start_offset()
+      None => {
+        self.offset = self.input.length()
+        (self.report_nonstrict)(
+          "commentAtEnd", "% comment has no terminating newline; LaTeX would fail because of commenting the end of math mode (e.g. $)",
+        )
       }
-    } else {
-      break token
     }
   }
 }

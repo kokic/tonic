@@ -1,39 +1,16 @@
 ///|
-fn is_url_escape_target(code : UInt16) -> Bool {
-  code == '#' ||
-  code == '$' ||
-  code == '%' ||
-  code == '&' ||
-  code == '~' ||
-  code == '_' ||
-  code == '^' ||
-  code == '{' ||
-  code == '}'
-}
-
-///|
 fn unescape_url(text : String) -> String {
   let builder = StringBuilder()
-  let mut segment_start = 0
-  for index = 0; index < text.length(); {
-    if text[index] == '\\' &&
-      index + 1 < text.length() &&
-      is_url_escape_target(text[index + 1]) {
-      builder.write_string(
-        text.unsafe_substring(start=segment_start, end=index),
-      )
-      builder.write_string(
-        text.unsafe_substring(start=index + 1, end=index + 2),
-      )
-      segment_start = index + 2
-      continue index + 2
+  for rest = text[:] {
+    guard rest.split_once("\\") is Some((prefix, tail)) else {
+      builder.write_view(rest)
+      break builder.to_string()
     }
-    continue index + 1
-  } nobreak {
-    builder.write_string(
-      text.unsafe_substring(start=segment_start, end=text.length()),
-    )
-    builder.to_string()
+    builder.write_view(prefix)
+    if !(tail is ['#' | '$' | '%' | '&' | '~' | '_' | '^' | '{' | '}', ..]) {
+      builder.write_char('\\')
+    }
+    continue tail
   }
 }
 

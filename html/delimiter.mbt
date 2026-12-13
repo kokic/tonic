@@ -8,16 +8,16 @@ fn delimiter_normalize(delim : String) -> String {
 }
 
 ///|
-fn delimiter_sequence(delim : String) -> Int32 {
+priv enum DelimiterSequence {
+  NeverStack
+  StackWhenLarge
+  AlwaysStack
+}
+
+///|
+fn delimiter_sequence(delim : String) -> DelimiterSequence {
   match delim {
-    "<"
-    | ">"
-    | "\\langle"
-    | "\\rangle"
-    | "/"
-    | "\\backslash"
-    | "\\lt"
-    | "\\gt" => 0
+    "\\langle" | "\\rangle" | "/" | "\\backslash" => NeverStack
     "("
     | "\\lparen"
     | ")"
@@ -38,8 +38,8 @@ fn delimiter_sequence(delim : String) -> Int32 {
     | "\\rceil"
     | "⌈"
     | "⌉"
-    | "\\surd" => 1
-    _ => 2
+    | "\\surd" => StackWhenLarge
+    _ => AlwaysStack
   }
 }
 
@@ -125,11 +125,8 @@ fn delimiter_glyph(
   } else {
     "delim-size4"
   }
-  vlist_elem(
-    make_span(["delimsizinginner", size_class], [
-      make_span([], [make_symbol(symbol, font, mode, options)]),
-    ]),
-  )
+  let glyph = make_span([], [make_symbol(symbol, font, mode, options)])
+  VElem(vlist_elem(make_span(["delimsizinginner", size_class], [glyph])))
 }
 
 ///|
@@ -156,7 +153,7 @@ fn delimiter_inner(
   span.height = height
   span.set_style("height", make_em(height))
   span.set_style("width", make_em(width))
-  vlist_elem(span)
+  VElem(vlist_elem(span))
 }
 
 ///|
@@ -250,7 +247,7 @@ fn delimiter_stacked(
     wrapper.height = view_height / 1000.0
     wrapper.set_style("width", make_em(width / 1000.0))
     wrapper.set_style("height", make_em(view_height / 1000.0))
-    stack.push(vlist_elem(wrapper))
+    stack.push(VElem(vlist_elem(wrapper)))
   } else {
     stack.push(delimiter_glyph(bottom, font, mode, options))
     stack.push(VKern(-0.008))
@@ -280,7 +277,7 @@ fn delimiter_stacked(
     stack.push(delimiter_glyph(top, font, mode, options))
   }
   let new_options = options.base_style(2)
-  let inner = make_vlist("bottom", depth, stack, new_options)
+  let inner = make_vlist(Bottom(depth, stack))
   delimiter_style_wrap(
     make_span(["delimsizing", "mult"], [inner], options=new_options),
     2,
@@ -290,26 +287,34 @@ fn delimiter_stacked(
 }
 
 ///|
+priv enum DelimiterSize {
+  Small(Int32)
+  Large(Int32)
+  Stacked
+}
+
+///|
 fn delimiter_choose(
   delim : String,
   height : Double,
   options : Options,
-) -> (String, Int32) {
+) -> DelimiterSize {
   let sequence = delimiter_sequence(delim)
-  let start = if 3 - options.style / 2 < 2 { 3 - options.style / 2 } else { 2 }
-  for i = start; i < (if sequence == 2 { 3 } else { 7 }); i = i + 1 {
+  let start = (3 - options.style / 2).min(2)
+  let end = if sequence is AlwaysStack { 3 } else { 7 }
+  for i in start..<end {
     let font = if i < 3 { "Main-Regular" } else { "Size\{i - 2}-Regular" }
     let glyph = make_symbol(delim, font, @katex.Mode::Math, options)
     let total = (glyph.height + glyph.depth) *
       (if i < 3 { options.base_style(6 - 2 * i).size_multiplier } else { 1.0 })
     if total > height {
-      return if i < 3 { ("small", 6 - 2 * i) } else { ("large", i - 2) }
+      return if i < 3 { Small(6 - 2 * i) } else { Large(i - 2) }
     }
   }
-  if sequence == 0 {
-    ("large", 4)
+  if sequence is NeverStack {
+    Large(4)
   } else {
-    ("stack", 0)
+    Stacked
   }
 }
 
@@ -322,7 +327,7 @@ fn make_sized_delim(
   classes : Array[String],
 ) -> HtmlNode {
   let delim = delimiter_normalize(delim)
-  if delimiter_sequence(delim) == 2 {
+  if delimiter_sequence(delim) is AlwaysStack {
     delimiter_stacked(
       delim,
       [0.0, 1.2, 1.8, 2.4, 3.0][size],
@@ -346,11 +351,11 @@ fn make_custom_sized_delim(
   classes : Array[String],
 ) -> HtmlNode {
   let delim = delimiter_normalize(delim)
-  let (kind, size) = delimiter_choose(delim, height, options)
-  match kind {
-    "small" => delimiter_small(delim, size, center, options, mode, classes)
-    "large" => delimiter_large(delim, size, center, options, mode, classes)
-    _ => delimiter_stacked(delim, height, center, options, mode, classes)
+  match delimiter_choose(delim, height, options) {
+    Small(style) =>
+      delimiter_small(delim, style, center, options, mode, classes)
+    Large(size) => delimiter_large(delim, size, center, options, mode, classes)
+    Stacked => delimiter_stacked(delim, height, center, options, mode, classes)
   }
 }
 
@@ -377,7 +382,7 @@ fn make_sqrt_image(
   options : Options,
 ) -> (HtmlNode, Double, Double) {
   let new_options = options.base_sizing()
-  let (kind, size) = delimiter_choose(
+  let kind = delimiter_choose(
     "\\surd",
     height * new_options.size_multiplier,
     new_options,
@@ -386,40 +391,43 @@ fn make_sqrt_image(
   let extra = (options.min_rule_thickness - options.metric("sqrtRuleThickness")).max(
     0.0,
   )
-  let (name, span_height, tex_height, view_height, min_width, advance) = if kind ==
-    "small" {
-    if height < 1.0 {
-      multiplier = 1.0
-    } else if height < 1.4 {
-      multiplier = 0.7
+  let (name, span_height, tex_height, view_height, min_width, advance) = match
+    kind {
+    Small(_) => {
+      if height < 1.0 {
+        multiplier = 1.0
+      } else if height < 1.4 {
+        multiplier = 0.7
+      }
+      (
+        "sqrtMain",
+        (1.0 + extra + 0.08) / multiplier,
+        (1.0 + extra) / multiplier,
+        1000.0 + 1000.0 * extra + 80.0,
+        "0.853em",
+        0.833 / multiplier,
+      )
     }
-    (
-      "sqrtMain",
-      (1.0 + extra + 0.08) / multiplier,
-      (1.0 + extra) / multiplier,
-      1000.0 + 1000.0 * extra + 80.0,
-      "0.853em",
-      0.833 / multiplier,
-    )
-  } else if kind == "large" {
-    let max_height = [0.0, 1.2, 1.8, 2.4, 3.0][size]
-    (
-      "sqrtSize\{size}",
-      (max_height + extra + 0.08) / multiplier,
-      (max_height + extra) / multiplier,
-      1080.0 * max_height,
-      "1.02em",
-      1.0 / multiplier,
-    )
-  } else {
-    (
-      "sqrtTall",
-      height + extra + 0.08,
-      height + extra,
-      (1000.0 * height + extra).floor() + 80.0,
-      "0.742em",
-      1.056,
-    )
+    Large(size) => {
+      let max_height = [0.0, 1.2, 1.8, 2.4, 3.0][size]
+      (
+        "sqrtSize\{size}",
+        (max_height + extra + 0.08) / multiplier,
+        (max_height + extra) / multiplier,
+        1080.0 * max_height,
+        "1.02em",
+        1.0 / multiplier,
+      )
+    }
+    Stacked =>
+      (
+        "sqrtTall",
+        height + extra + 0.08,
+        height + extra,
+        (1000.0 * height + extra).floor() + 80.0,
+        "0.742em",
+        1.056,
+      )
   }
   let svg = make_svg([make_path(sqrt_path(name, extra, view_height))], [
     ("width", "400em"),

@@ -47,16 +47,17 @@ fn join_with_block(
   tight : Bool,
   spec : @anvil.SpacingSpec,
 ) -> Block {
-  let mut result = item_to_block(items[0])
-  for i = 1; i < items.length(); i = i + 1 {
-    let prev = items[i - 1]
-    let curr = items[i]
-    match (prev.atom_type, curr.atom_type) {
+  guard items is [first, .. rest] else { return Block::empty() }
+  let mut result = item_to_block(first)
+  let mut prev = first.atom_type
+  for curr in rest {
+    match (prev, curr.atom_type) {
       (Some(left), Some(right)) if @anvil.math_spacing(left, right, tight, spec)
         is Some(space) => result = result.beside(Block::from(space))
       _ => ()
     }
     result = result.beside(item_to_block(curr))
+    prev = curr.atom_type
   }
   result
 }
@@ -77,7 +78,6 @@ fn item_to_block(item : @anvil.SpacableItem) -> Block {
 /// helpers (`frac_block`, `render_leftright_display_block`, ...) produce the
 /// display-mode output, and the inline form is composed as plain text.
 fn render_node_internal(node : @katex.ParseNode, state : RenderState) -> String {
-  let slash = state.config.fraction_slash
   match node {
     Internal(..) | EnvironmentEnd(..) => ""
     Raw(string~, ..) => @anvil.resolve_symbol(string)
@@ -104,53 +104,23 @@ fn render_node_internal(node : @katex.ParseNode, state : RenderState) -> String 
     | Href(body~, ..)
     | Html(body~, ..)
     | OrdGroup(body~, ..) => render_internal(body, state)
-    Sqrt(body~, index=None, ..) => render_radical("", body, state)
-    Sqrt(body~, index=Some(index), ..) => render_root(index, body, state)
     Infix(replace_with~, ..) => replace_with
-    // \atop/\atopfrac: no bar line, no delimiters — stacked without a bar
-    GenFrac(
-      numer~,
-      denom~,
-      has_bar_line=false,
-      left_delim=None,
-      right_delim=None,
-      ..
-    ) => {
-      guard !state.in_display else {
-        render_genfrac_block(numer, denom, state, has_bar_line=false)
-      }
-      inline_atop(numer, denom, state)
-    }
-    // Binomial: no bar line, delimiters present — stacked block in display
-    // mode, (n,k) inline otherwise.
-    GenFrac(numer~, denom~, has_bar_line=false, left_delim~, right_delim~, ..) if state.in_display =>
-      barless_delimited_block(numer, denom, left_delim, right_delim, state).render()
-    GenFrac(numer~, denom~, has_bar_line=false, left_delim~, right_delim~, ..) =>
-      render_delimited(
-        left_delim,
-        inline_atop(numer, denom, state),
-        right_delim,
-      )
-    // Regular fraction: bar line, no delimiters
-    GenFrac(numer~, denom~, left_delim=None, right_delim=None, ..) => {
-      guard !state.in_display else { render_genfrac_block(numer, denom, state) }
-      inline_fraction(numer, denom, slash, state)
-    }
-    // Genfrac with a bar line and delimiters
-    GenFrac(numer~, denom~, has_bar_line~, left_delim~, right_delim~, ..) =>
-      if state.in_display {
-        wrap_delims(
-          frac_block(numer, denom, state, has_bar_line~),
-          left_delim,
-          right_delim,
-        ).render()
+    Sqrt(..) | SupSub(..) | Accent(..) | XArrow(..)
+    | Enclose(label="\\fbox", ..)
+    | Array(column_separation_type=Some(CdSeparation), ..) =>
+      content_block(node, state).render()
+    GenFrac(..) | LeftRight(..) | Array(..) if state.in_display =>
+      content_block(node, state).render()
+    GenFrac(numer~, denom~, has_bar_line~, left_delim~, right_delim~, ..) => {
+      let child = state.fraction_child()
+      let content = if has_bar_line {
+        let slash = state.config.fraction_slash
+        "\{render_operand(numer, child)}\{slash}\{render_operand(denom, child)}"
       } else {
-        render_delimited(
-          left_delim,
-          inline_fraction(numer, denom, slash, state),
-          right_delim,
-        )
+        "\{render_node_internal(numer, child)},\{render_node_internal(denom, child)}"
       }
+      render_delimited(left_delim, content, right_delim)
+    }
     Font(font~, body~, ..) => render_font(font, body, state)
     Op(content~, ..) => render_operator_content(content, state)
     OperatorName(body~, ..) => render_internal(body, state)
@@ -181,45 +151,24 @@ fn render_node_internal(node : @katex.ParseNode, state : RenderState) -> String 
       )
     HorizBrace(label~, base~, ..) =>
       "\{@anvil.command_name(label)}(\{render_node_internal(base, state)})"
-    XArrow(..) => content_block(node, state).render()
     AccentUnder(label~, base~, ..) =>
       "underaccent(\{@anvil.command_name(label)},\{render_node_internal(base, state)})"
     DelimSizing(delim~, ..) | LeftRightRight(delim~, ..) | Middle(delim~, ..) =>
       render_delimiter(delim)
     LeftRight(body~, left~, right~, ..) =>
-      if state.in_display {
-        render_leftright_display_block(body, left, right, state).render()
-      } else {
-        "\{render_delimiter(left)}\{render_internal(body, state)}\{render_delimiter(right)}"
-      }
+      render_delimited(Some(left), render_internal(body, state), Some(right))
     Kern(dimension~, ..) => render_kern(dimension)
-    Enclose(label~, body~, ..) if label == "\\fbox" =>
-      render_enclose_block(body, state).render()
     Enclose(label~, body~, ..) =>
       "\{@anvil.command_name(label)}(\{render_node_internal(body, state)})"
     IncludeGraphics(alt~, ..) => "image(\{alt})"
     Tag(body~, tag~, ..) =>
       "\{render_internal(body, state)}\t(\{render_internal(tag, state)})"
-    Array(
-      body~,
-      column_separation_type=Some(@katex.ColumnSeparationType::CdSeparation),
-      ..
-    ) => render_cd_block(body, state).render()
-    Array(body~, columns~, hlines_before_row~, column_separation_type~, ..) =>
-      if state.in_display {
-        render_array_block(
-          body, columns, hlines_before_row, column_separation_type, state,
-        )
-      } else {
-        render_array_inline(body, state)
-      }
+    Array(body~, ..) => render_array_inline(body, state)
     CdLabel(side~, label~, ..) =>
       "\{side}(\{render_node_internal(label, state)})"
     Cr(new_line=true, ..) => "\n"
     Cr(..) => ""
     HtmlMathML(mathml~, ..) => render_internal(mathml, state)
-    SupSub(base~, sup~, sub~, ..) => render_sup_sub(base, sup, sub, state)
-    Accent(label~, base~, ..) => render_accent(label, base, state)
     Verb(body~, ..) => body
   }
 }
@@ -236,26 +185,19 @@ fn merge_not_overlay(
   items : Array[@anvil.SpacableItem],
 ) -> Array[@anvil.SpacableItem] {
   let result : Array[@anvil.SpacableItem] = []
-  let mut skip_next = false
-  for i in 0..<items.length() {
-    let item = items[i]
-    if skip_next {
-      skip_next = false
-      continue
+  let mut rest = items[:]
+  while rest is [item, .. tail] {
+    if item.text == "\u0338" &&
+      tail is [next, .. remaining] &&
+      next.atom_type is Some(_) &&
+      is_single_character_output(next.text) &&
+      !is_zero_width_mark(next.text[0].to_int()) {
+      result.push({ ..next, text: "\{next.text}\u0338", })
+      rest = remaining
+    } else {
+      result.push(item)
+      rest = tail
     }
-    if item.text == "\u0338" && i + 1 < items.length() {
-      let next = items[i + 1]
-      let next_text = next.text
-      if next.atom_type is Some(_) &&
-        next_text.length() > 0 &&
-        is_single_character_output(next_text) &&
-        !is_zero_width_mark(next_text[0].to_int()) {
-        result.push({ ..next, text: "\{next_text}\u0338", })
-        skip_next = true
-        continue
-      }
-    }
-    result.push(item)
   }
   result
 }
@@ -456,75 +398,31 @@ fn collect_font_chars(node : @katex.ParseNode, chars : Array[String]) -> Bool {
 /// no mapping fall back to `font(...)` (a bold variant may exist but isn't
 /// mapped); symbols and other characters with no font variant render as-is.
 fn render_font_text(font : String, chars : Array[String]) -> String {
-  let mut result = ""
-  let mut failed : Array[String] = []
+  let result = StringBuilder()
+  let failed = StringBuilder()
+  fn flush() {
+    guard !failed.is_empty() else { return }
+    result.write_string("\{font}(\{failed.to_string()})")
+    failed.reset()
+  }
   for s in chars {
-    match @katex.unicode_font_character(font, s) {
-      Some(mapped) => {
-        if failed.length() > 0 {
-          result = result + font_fallback(font, failed)
-          failed = []
-        }
-        result = result + mapped
-      }
-      None if is_font_letter(s) => failed.push(s)
-      None => {
-        if failed.length() > 0 {
-          result = result + font_fallback(font, failed)
-          failed = []
-        }
-        result = result + s
-      }
+    let mapped = @katex.unicode_font_character(font, s)
+    if mapped is None && is_font_letter(s) {
+      failed.write_string(s)
+      continue
     }
+    flush()
+    result.write_string(mapped.unwrap_or(s))
   }
-  if failed.length() > 0 {
-    result = result + font_fallback(font, failed)
-  }
-  result
+  flush()
+  result.to_string()
 }
 
 ///|
 /// True when a character is a letter that could have a math font variant,
 /// i.e. an ASCII letter or a Greek letter.
 fn is_font_letter(s : String) -> Bool {
-  if s.length() != 1 {
-    return false
-  }
-  let c = s[0]
-  (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= 'Α' && c <= 'ω')
-}
-
-///|
-fn font_fallback(font : String, chars : Array[String]) -> String {
-  let text = chars.fold(init="", (acc, s) => acc + s)
-  "\{font}(\{text})"
-}
-
-///|
-/// The inline (non-display) form of a bar-less stacked fraction
-/// (`\atop`/`\atopfrac`): numerator and denominator joined by a comma, both
-/// rendered in tight style.
-fn inline_atop(
-  numer : @katex.ParseNode,
-  denom : @katex.ParseNode,
-  state : RenderState,
-) -> String {
-  let child = state.fraction_child()
-  "\{render_node_internal(numer, child)},\{render_node_internal(denom, child)}"
-}
-
-///|
-/// The inline (non-display) form of a fraction with a bar: numerator and
-/// denominator joined by the configured fraction slash, each operand
-/// parenthesized when it is not atomic.
-fn inline_fraction(
-  numer : @katex.ParseNode,
-  denom : @katex.ParseNode,
-  slash : String,
-  state : RenderState,
-) -> String {
-  let child = state.fraction_child()
-  "\{render_operand(numer, child)}\{slash}\{render_operand(denom, child)}"
+  s is ['A'..<='Z' | 'a'..<='z' | 'Α'..<='ω']
 }
 
 ///|
@@ -648,15 +546,6 @@ fn render_kern(dimension : @katex.Measurement) -> String {
 }
 
 ///|
-fn render_root(
-  index : @katex.ParseNode,
-  body : @katex.ParseNode,
-  state : RenderState,
-) -> String {
-  render_root_block(index, body, state).render()
-}
-
-///|
 fn render_root_block(
   index : @katex.ParseNode,
   body : @katex.ParseNode,
@@ -668,7 +557,7 @@ fn render_root_block(
     in_display: false,
     in_tight: true,
   })
-  match unicode_script(index_text, UnicodeSuperscript) {
+  match unicode_script(index_text[:], UnicodeSuperscript) {
     Some(prefix) => render_radical_block(prefix, body, state)
     None =>
       Block::from("root(\{index_text},")
@@ -680,15 +569,6 @@ fn render_root_block(
 ///|
 /// Renders a radical with its body as a `Block`, so the radical sign aligns
 /// with the body's baseline (e.g. the fraction bar of a block fraction).
-fn render_radical(
-  prefix : String,
-  body : @katex.ParseNode,
-  state : RenderState,
-) -> String {
-  render_radical_block(prefix, body, state).render()
-}
-
-///|
 fn render_radical_block(
   prefix : String,
   body : @katex.ParseNode,
@@ -715,16 +595,6 @@ fn render_operand_block(node : @katex.ParseNode, state : RenderState) -> Block {
   } else {
     wrap_delims(content, Some("("), Some(")"))
   }
-}
-
-///|
-fn render_sup_sub(
-  base : @katex.ParseNode?,
-  sup : @katex.ParseNode?,
-  sub : @katex.ParseNode?,
-  state : RenderState,
-) -> String {
-  render_sup_sub_block(base, sup, sub, state).render()
 }
 
 ///|
@@ -800,38 +670,18 @@ fn render_script(
   fallback_prefix : String,
   state : RenderState,
 ) -> String {
-  let tight_state = state.script_child()
-  node.map_or("", node => {
-    let text = render_node_internal(node, tight_state)
-    let default = () => "\{fallback_prefix}\{render_operand(node, tight_state)}"
-    match (kind, split_prime_prefix(text)) {
-      (UnicodeSuperscript, Some((primes, rest))) =>
-        match unicode_script(rest, kind) {
-          Some(mapped) => "\{primes}\{mapped}"
-          None => default()
-        }
-      _ => unicode_script(text, kind).unwrap_or_else(default)
-    }
-  })
-}
-
-///|
-/// Splits a leading run of prime characters (`′`) from `text`. A prime
-/// superscript has no Unicode superscript form, but reads naturally as an
-/// apostrophe (`'`) in plain text.
-fn split_prime_prefix(text : String) -> (String, String)? {
-  let mut count = 0
-  for char in text {
-    if char == '′' {
-      count = count + 1
-    } else {
-      break
-    }
+  guard node is Some(node) else { return "" }
+  let child = state.script_child()
+  let text = render_node_internal(node, child)
+  // Leading primes are already raised; only the suffix needs superscripting.
+  let rest = match kind {
+    UnicodeSuperscript => text.trim_start(chars="′")
+    UnicodeSubscript => text[:]
   }
-  guard count > 0 else { return None }
-  Some(
-    ("'".repeat(count), text.unsafe_substring(start=count, end=text.length())),
-  )
+  guard unicode_script(rest, kind) is Some(script) else {
+    return "\{fallback_prefix}\{render_operand(node, child)}"
+  }
+  "'".repeat(text.length() - rest.length()) + script
 }
 
 ///|
@@ -903,47 +753,8 @@ fn content_block(node : @katex.ParseNode, state : RenderState) -> Block {
     | @katex.ParseNode::Lap(body~, ..) => content_block(body, state)
     @katex.ParseNode::CdParent(fragment~, ..) => content_block(fragment, state)
     // --- Multi-line block producers in display mode ---
-    // \atop/\atopfrac: no bar line, no delimiters — stacked without a bar
-    @katex.ParseNode::GenFrac(
-      numer~,
-      denom~,
-      has_bar_line=false,
-      left_delim=None,
-      right_delim=None,
-      ..
-    ) if state.in_display => frac_block(numer, denom, state, has_bar_line=false)
-    // Binomial: no bar line, delimiters present — stacked block in display
-    @katex.ParseNode::GenFrac(
-      numer~,
-      denom~,
-      has_bar_line=false,
-      left_delim~,
-      right_delim~,
-      ..
-    ) if state.in_display =>
-      barless_delimited_block(numer, denom, left_delim, right_delim, state)
-    // Regular fraction: bar line, no delimiters
-    @katex.ParseNode::GenFrac(
-      numer~,
-      denom~,
-      left_delim=None,
-      right_delim=None,
-      ..
-    ) if state.in_display => frac_block(numer, denom, state)
-    // Genfrac with a bar line and delimiters
-    @katex.ParseNode::GenFrac(
-      numer~,
-      denom~,
-      has_bar_line~,
-      left_delim~,
-      right_delim~,
-      ..
-    ) if state.in_display =>
-      wrap_delims(
-        frac_block(numer, denom, state, has_bar_line~),
-        left_delim,
-        right_delim,
-      )
+    GenFrac(numer~, denom~, has_bar_line~, left_delim~, right_delim~, ..) if state.in_display =>
+      frac_block(numer, denom, has_bar_line, left_delim, right_delim, state)
     @katex.ParseNode::LeftRight(body~, left~, right~, ..) if state.in_display =>
       render_leftright_display_block(body, left, right, state)
     @katex.ParseNode::Array(
@@ -961,8 +772,6 @@ fn content_block(node : @katex.ParseNode, state : RenderState) -> Block {
       cell_block(
         body, columns, hlines_before_row, column_separation_type, state,
       )
-    @katex.ParseNode::Array(..) =>
-      Block::from(render_node_internal(node, state))
     @katex.ParseNode::Enclose(label~, body~, ..) if label == "\\fbox" =>
       render_enclose_block(body, state)
     @katex.ParseNode::Sqrt(body~, index=None, ..) =>
@@ -1050,29 +859,16 @@ fn content_body_block(
 }
 
 ///|
-fn unicode_script(text : String, kind : @katex.UnicodeScriptKind) -> String? {
-  let acc0 : String? = Some("")
-  text.fold(init=acc0, (acc, character) => {
-    match acc {
-      None => None
-      Some(s) => {
-        let ch = String::from_array([character])
-        match @katex.unicode_script_character(kind, ch) {
-          Some(script) => Some("\{s}\{script}")
-          None => None
-        }
-      }
+fn unicode_script(text : StringView, kind : @katex.UnicodeScriptKind) -> String? {
+  let result = StringBuilder()
+  for character in text {
+    let ch = String::from_array([character])
+    guard @katex.unicode_script_character(kind, ch) is Some(script) else {
+      return None
     }
-  })
-}
-
-///|
-fn render_accent(
-  label : String,
-  base : @katex.ParseNode,
-  state : RenderState,
-) -> String {
-  render_accent_block(label, base, state).render()
+    result.write_string(script)
+  }
+  Some(result.to_string())
 }
 
 ///|

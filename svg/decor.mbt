@@ -5,8 +5,7 @@
 ///|
 fn dec_path_of(points : Array[(Double, Double)], flip : Bool) -> String {
   let parts : Array[String] = []
-  for i = 0; i < points.length(); i = i + 1 {
-    let (x, y) = points[i]
+  for i, (x, y) in points {
     let y = if flip { -y } else { y }
     parts.push(
       (if i == 0 { "M" } else { "L" }) + svg_units(x) + " " + svg_units(y),
@@ -16,27 +15,13 @@ fn dec_path_of(points : Array[(Double, Double)], flip : Bool) -> String {
 }
 
 ///|
-fn dec_ink(parts : Array[Array[(Double, Double)]], flip : Bool) -> String {
-  let out : Array[String] = []
-  for p in parts {
-    out.push("<path d=\"" + dec_path_of(p, flip) + "\"/>")
-  }
-  out.join("")
-}
-
-///|
-fn dec_ink_color(
+fn dec_ink(
   parts : Array[Array[(Double, Double)]],
   flip : Bool,
-  color : String,
+  color? : String,
 ) -> String {
-  let out : Array[String] = []
-  for p in parts {
-    out.push(
-      "<path d=\"" + dec_path_of(p, flip) + "\" fill=\"" + color + "\"/>",
-    )
-  }
-  out.join("")
+  let fill = color.map_or("", value => " fill=\"\{value}\"")
+  parts.map(p => "<path d=\"\{dec_path_of(p, flip)}\"\{fill}/>").join("")
 }
 
 ///|
@@ -70,19 +55,12 @@ fn dec_band_of(
   samples : Array[(Double, Double)],
   t : Double,
 ) -> Array[(Double, Double)] {
-  let upper : Array[(Double, Double)] = []
-  let lower : Array[(Double, Double)] = []
-  for p in samples {
-    let (x, y) = p
-    upper.push((x, y + t / 2.0))
-    lower.push((x, y - t / 2.0))
-  }
   let out : Array[(Double, Double)] = []
-  for p in upper {
-    out.push(p)
+  for (x, y) in samples {
+    out.push((x, y + t / 2.0))
   }
-  for i = lower.length() - 1; i >= 0; i = i - 1 {
-    out.push(lower[i])
+  for (x, y) in samples.rev_iter() {
+    out.push((x, y - t / 2.0))
   }
   out
 }
@@ -154,14 +132,8 @@ fn dec_arc_pts(
     outer.push((cx + (rx + t / 2.0) * ux, cy + (ry + t / 2.0) * uy))
     inner.push((cx + (rx - t / 2.0) * ux, cy + (ry - t / 2.0) * uy))
   }
-  let out : Array[(Double, Double)] = []
-  for p in outer {
-    out.push(p)
-  }
-  for i = inner.length() - 1; i >= 0; i = i - 1 {
-    out.push(inner[i])
-  }
-  out
+  outer.push_iter(inner.rev_iter())
+  outer
 }
 
 ///|
@@ -204,14 +176,7 @@ fn dec_shaft(
 
 ///|
 fn dec_label_name(label : String) -> String {
-  let mut s = label
-  for ;; {
-    match s.strip_prefix("\\") {
-      Some(view) => s = StringView::to_owned(view)
-      None => break
-    }
-  }
-  s
+  label.trim_start(chars="\\").to_owned()
 }
 
 ///|
@@ -1063,9 +1028,7 @@ fn dec_enclose(
       let d = inner.d + pad
       let parts : Array[String] = []
       if background is Some(color) {
-        parts.push(
-          dec_ink_color([dec_rect_pts(0.0, -d, w, h + d)], false, color),
-        )
+        parts.push(dec_ink([dec_rect_pts(0.0, -d, w, h + d)], false, color~))
       }
       parts.push(placed(inner, pad, 0.0))
       if framed {
@@ -1075,10 +1038,7 @@ fn dec_enclose(
           dec_rect_pts(0.0, -d, rule, h + d),
           dec_rect_pts(w - rule, -d, rule, h + d),
         ]
-        match border {
-          Some(color) => parts.push(dec_ink_color(frame, false, color))
-          None => parts.push(dec_ink(frame, false))
-        }
+        parts.push(dec_ink(frame, false, color?=border))
       }
       svg_make_box(w, h, d, parts.join(""))
     }

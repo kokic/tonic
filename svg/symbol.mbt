@@ -15,12 +15,8 @@ fn symbol_or_error(
 ) -> String raise RenderError {
   match @katex.unicode_symbol_in_mode(text, mode) {
     Some(value) => value
-    None =>
-      if text.length() > 0 && text[0] == '\\' {
-        raise MissingGlyph('\\', text)
-      } else {
-        text
-      }
+    None if text.has_prefix("\\") => raise MissingGlyph('\\', text)
+    None => text
   }
 }
 
@@ -35,38 +31,10 @@ fn node_symbol_text(node : @katex.ParseNode) -> (String, @katex.Mode)? {
     | @katex.ParseNode::Atom(text~, mode~, ..)
     | @katex.ParseNode::OperatorToken(text~, mode~, ..)
     | @katex.ParseNode::AccentToken(text~, mode~, ..) => Some((text, mode))
-    @katex.ParseNode::MClass(body~, ..)
-    | @katex.ParseNode::OrdGroup(body~, ..) =>
-      match body {
-        [single] => node_symbol_text(single)
-        _ => None
-      }
-    @katex.ParseNode::HtmlMathML(mathml~, ..) =>
-      match mathml {
-        [single] => node_symbol_text(single)
-        _ => None
-      }
-    _ => None
-  }
-}
-
-///|
-fn semantic_symbol_char(
-  nodes : Array[@katex.ParseNode],
-) -> (Char, @katex.Mode)? raise RenderError {
-  match nodes {
-    [single] =>
-      match node_symbol_text(single) {
-        Some((text, mode)) => {
-          let value = symbol_or_error(text, mode)
-          if value is [ch] {
-            Some((ch, mode))
-          } else {
-            None
-          }
-        }
-        None => None
-      }
+    @katex.ParseNode::MClass(body=[single], ..)
+    | @katex.ParseNode::OrdGroup(body=[single], ..)
+    | @katex.ParseNode::HtmlMathML(mathml=[single], ..) =>
+      node_symbol_text(single)
     _ => None
   }
 }
@@ -74,22 +42,7 @@ fn semantic_symbol_char(
 ///|
 /// True for the MathML alternative KaTeX gives `\not`: a lone combining slash.
 fn is_not_mathml(mathml : Array[@katex.ParseNode]) -> Bool {
-  match mathml {
-    [node] =>
-      match node {
-        @katex.ParseNode::TextOrd(text~, ..) => text == "\u{0338}"
-        _ => false
-      }
-    _ => false
-  }
-}
-
-///|
-fn is_not_marker(node : @katex.ParseNode) -> Bool {
-  match node {
-    @katex.ParseNode::HtmlMathML(mathml~, ..) => is_not_mathml(mathml)
-    _ => false
-  }
+  mathml is [@katex.ParseNode::TextOrd(text="\u{0338}", ..)]
 }
 
 ///|
@@ -173,14 +126,8 @@ fn not_alone_box() -> Box raise RenderError {
 }
 
 ///|
-fn not_overlay_char(
-  ch : Char,
-  mode : @katex.Mode,
-  ctx : Context,
-) -> Box raise RenderError {
-  let variant = token_variant(mode, ctx)
-  let inner = math_char_box(ch, variant)
-  let mark = glyph('\u{0338}', math_char_variant(ch, variant))
+fn not_overlay(inner : Box, variant : String) -> Box raise RenderError {
+  let mark = glyph('\u{0338}', variant)
   {
     w: inner.w,
     h: inner.h.max(mark.h),
@@ -195,36 +142,14 @@ fn not_char_box(
   mode : @katex.Mode,
   ctx : Context,
 ) -> Box raise RenderError {
-  match not_negated(ch) {
-    Some(negated) => {
-      let box : Box? = Some(math_char_box(negated, token_variant(mode, ctx))) catch {
-        _ => None
-      }
-      match box {
-        Some(box) => box
-        None => not_overlay_char(ch, mode, ctx)
-      }
+  let variant = token_variant(mode, ctx)
+  if not_negated(ch) is Some(negated) {
+    let box = Some(math_char_box(negated, variant)) catch { _ => None }
+    if box is Some(box) {
+      return box
     }
-    None => not_overlay_char(ch, mode, ctx)
   }
-}
-
-///|
-/// Fallback for an operand that is not a plain symbol, such as `\not\frac`:
-/// draw it normally and overlay NewCM's combining slash at its end, as MathJax
-/// does for unknown NotItem operands.
-fn not_overlay_box(
-  target : @katex.ParseNode,
-  ctx : Context,
-) -> Box raise RenderError {
-  let inner = render_node(target, ctx)
-  let mark = glyph('\u{0338}', "normal")
-  {
-    w: inner.w,
-    h: inner.h.max(mark.h),
-    d: inner.d.max(mark.d),
-    svg: placed(inner, 0, 0) + placed(mark, inner.w, 0),
-  }
+  not_overlay(math_char_box(ch, variant), math_char_variant(ch, variant))
 }
 
 ///|
@@ -234,24 +159,11 @@ fn not_negated_box(
   target : @katex.ParseNode,
   ctx : Context,
 ) -> Box raise RenderError {
-  match semantic_symbol_char([target]) {
-    Some((ch, mode)) => not_char_box(ch, mode, ctx)
-    None => not_overlay_box(target, ctx)
+  guard node_symbol_text(target) is Some((text, mode)) &&
+    symbol_or_error(text, mode) is [ch] else {
+    return not_overlay(render_node(target, ctx), "normal")
   }
-}
-
-///|
-/// True when the MathML alternative is a single symbol and should be used
-/// instead of KaTeX's private-use visual HTML.
-fn uses_semantic_mathml(mathml : Array[@katex.ParseNode]) -> Bool {
-  if is_not_mathml(mathml) {
-    false
-  } else {
-    match mathml {
-      [single] => node_symbol_text(single) is Some(_)
-      _ => false
-    }
-  }
+  not_char_box(ch, mode, ctx)
 }
 
 ///|
@@ -260,28 +172,20 @@ fn uses_semantic_mathml(mathml : Array[@katex.ParseNode]) -> Bool {
 /// Unicode (≠, ∉, ı) instead of KaTeX's private-use font encoding; retain the
 /// visual form for logos such as \TeX. When NewCM lacks a precomposed negated
 /// relation, negate its base relation instead of falling back to HTML.
-fn html_mathml_box(
+fn semantic_mathml_box(
   html : Array[@katex.ParseNode],
   mathml : Array[@katex.ParseNode],
   ctx : Context,
-) -> Box raise RenderError {
-  if uses_semantic_mathml(mathml) {
-    let rendered : Box? = Some(expression(mathml, ctx)) catch { _ => None }
-    match rendered {
-      Some(box) => box
-      None => {
-        let base = semantic_symbol_char(mathml) catch { _ => None }
-        match base {
-          Some((ch, mode)) =>
-            match not_base(ch) {
-              Some(base) => not_char_box(base, mode, ctx)
-              None => expression(html, ctx)
-            }
-          None => expression(html, ctx)
-        }
+) -> Box? raise RenderError {
+  guard mathml is [single] else { return None }
+  guard node_symbol_text(single) is Some((text, mode)) else { return None }
+  let box = expression(mathml, ctx) catch {
+    _ => {
+      guard symbol(text, mode) is [ch] && not_base(ch) is Some(base) else {
+        expression(html, ctx)
       }
+      not_char_box(base, mode, ctx)
     }
-  } else {
-    expression(html, ctx)
   }
+  Some(box)
 }

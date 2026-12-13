@@ -1,72 +1,18 @@
 ///|
 fn token(kind : String, value : String, state : RenderState) -> MathMlNode {
-  let attrs = [
-    ..state.math_variant.map_or([], variant => [("mathvariant", variant)]),
-    ..state.color.map_or([], color => [("mathcolor", color)]),
-  ]
-  element(
-    kind,
-    children=[text_node(@backend.resolve_symbol(value))],
-    attributes=attrs,
-  )
-}
-
-///|
-fn text_token(
-  value : String,
-  mode : @katex.Mode,
-  state : RenderState,
-) -> MathMlNode {
-  let kind = match mode {
-    Text => "mtext"
-    Math => "mi"
-  }
-  let attrs = text_attributes(kind, state)
-  element(
-    kind,
-    children=[text_node(@backend.resolve_symbol(value))],
-    attributes=attrs,
-  )
-}
-
-///|
-fn text_ordinary(
-  value : String,
-  mode : @katex.Mode,
-  state : RenderState,
-) -> MathMlNode {
-  let kind = match mode {
-    Text => "mtext"
-    Math =>
-      if contains_ascii_digit(value) {
-        "mn"
-      } else if value == "\\prime" {
-        "mo"
-      } else {
-        "mi"
-      }
-  }
-  element(
-    kind,
-    children=[text_node(@backend.resolve_symbol(value))],
-    attributes=text_attributes(kind, state),
-  )
-}
-
-///|
-fn text_attributes(
-  kind : String,
-  state : RenderState,
-) -> Array[(String, String)] {
   let variant = if kind == "mtext" {
     text_variant(state)
   } else {
     state.math_variant
   }
-  [
-    ..variant.map_or([], value => [("mathvariant", value)]),
-    ..state.color.map_or([], color => [("mathcolor", color)]),
-  ]
+  element(
+    kind,
+    children=[text_node(@backend.resolve_symbol(value))],
+    attributes=[
+      ..variant.map_or([], value => [("mathvariant", value)]),
+      ..state.color.map_or([], color => [("mathcolor", color)]),
+    ],
+  )
 }
 
 ///|
@@ -129,7 +75,6 @@ fn render_styling(
 fn render_mclass(
   body : Array[@katex.ParseNode],
   mclass : @katex.AtomFamily,
-  _is_character_box : Bool,
   state : RenderState,
 ) -> MathMlNode {
   let children = render_expression(body, state)
@@ -186,25 +131,15 @@ fn text_state(font : String, state : RenderState) -> RenderState {
 
 ///|
 fn text_variant(state : RenderState) -> String? {
-  if state.text_family == "monospace" {
-    Some("monospace")
-  } else if state.text_family == "sans-serif" &&
-    state.text_bold &&
-    state.text_italic {
-    Some("sans-serif-bold-italic")
-  } else if state.text_family == "sans-serif" && state.text_bold {
-    Some("bold-sans-serif")
-  } else if state.text_family == "sans-serif" && state.text_italic {
-    Some("sans-serif-italic")
-  } else if state.text_family == "sans-serif" {
-    Some("sans-serif")
-  } else if state.text_bold && state.text_italic {
-    Some("bold-italic")
-  } else if state.text_bold {
-    Some("bold")
-  } else if state.text_italic {
-    Some("italic")
-  } else {
-    None
+  match (state.text_family, state.text_bold, state.text_italic) {
+    ("monospace", _, _) => Some("monospace")
+    ("sans-serif", true, true) => Some("sans-serif-bold-italic")
+    ("sans-serif", true, false) => Some("bold-sans-serif")
+    ("sans-serif", false, true) => Some("sans-serif-italic")
+    ("sans-serif", false, false) => Some("sans-serif")
+    (_, true, true) => Some("bold-italic")
+    (_, true, false) => Some("bold")
+    (_, false, true) => Some("italic")
+    _ => None
   }
 }

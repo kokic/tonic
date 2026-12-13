@@ -6,8 +6,7 @@ fn render_left_right(
   state : RenderState,
 ) -> String {
   match body {
-    [array] if array is @katex.ParseNode::Array(..) =>
-      render_leftright_array(array, left, right, state)
+    [Array(..) as array] => render_array(array, state, delims=(left, right))
     _ => wrap_lr(render_nodes(body, state), left, right)
   }
 }

@@ -35,47 +35,27 @@ pub fn atom_family_name(family : @katex.AtomFamily) -> String {
 /// Normal (display/text) spacing table between atom types.
 fn normal_spacing(left : String, right : String, spec : SpacingSpec) -> String? {
   match (left, right) {
-    ("mord", "mop") | ("mord", "mbig") => Some(spec.thin)
-    ("mord", "mbin") => Some(spec.medium)
-    ("mord", "mrel") => Some(spec.thick)
-    ("mord", "minner") => Some(spec.thin)
-    ("mop", "mord") => Some(spec.operator)
-    ("mop", "mop") | ("mop", "mbig") => Some(spec.operator)
-    ("mop", "mrel") => Some(spec.thick)
-    ("mop", "minner") => Some(spec.thin)
-    ("mbig", "mord")
-    | ("mbig", "mop")
-    | ("mbig", "mopen")
-    | ("mbig", "minner") => Some(spec.medium)
-    ("mbig", "mbin") => Some(spec.medium)
-    ("mbig", "mrel") => Some(spec.thick)
-    ("mbig", "mclose") | ("mbig", "mpunct") => Some(spec.thin)
-    ("mbin", "mord") => Some(spec.medium)
-    ("mbin", "mop") | ("mbin", "mbig") => Some(spec.medium)
-    ("mbin", "mopen") => Some(spec.medium)
-    ("mbin", "minner") => Some(spec.medium)
-    ("mrel", "mord") => Some(spec.thick)
-    ("mrel", "mop") | ("mrel", "mbig") => Some(spec.thick)
-    ("mrel", "mopen") => Some(spec.thick)
-    ("mrel", "minner") => Some(spec.thick)
-    ("mclose", "mop") | ("mclose", "mbig") => Some(spec.thin)
-    ("mclose", "mbin") => Some(spec.medium)
-    ("mclose", "mrel") => Some(spec.thick)
-    ("mclose", "minner") => Some(spec.thin)
-    ("mpunct", "mord") => Some(spec.thin)
-    ("mpunct", "mop") | ("mpunct", "mbig") => Some(spec.thin)
-    ("mpunct", "mrel") => Some(spec.thick)
-    ("mpunct", "mopen") => Some(spec.thin)
-    ("mpunct", "mclose") => Some(spec.thin)
-    ("mpunct", "mpunct") => Some(spec.thin)
-    ("mpunct", "minner") => Some(spec.thin)
-    ("minner", "mord") => Some(spec.thin)
-    ("minner", "mop") | ("minner", "mbig") => Some(spec.thin)
-    ("minner", "mbin") => Some(spec.medium)
-    ("minner", "mrel") => Some(spec.thick)
-    ("minner", "mopen") => Some(spec.thin)
-    ("minner", "mpunct") => Some(spec.thin)
-    ("minner", "minner") => Some(spec.thin)
+    ("mop", "mord" | "mop" | "mbig") => Some(spec.operator)
+    ("mord" | "mclose" | "minner", "mbin")
+    | ("mbig", "mord" | "mop" | "mopen" | "minner" | "mbin")
+    | ("mbin", "mord" | "mop" | "mbig" | "mopen" | "minner") =>
+      Some(spec.medium)
+    ("mord" | "mop" | "mbig" | "mclose" | "mpunct" | "minner", "mrel")
+    | ("mrel", "mord" | "mop" | "mbig" | "mopen" | "minner") => Some(spec.thick)
+    ("mord" | "mclose", "mop" | "mbig" | "minner")
+    | ("mop", "minner")
+    | ("mbig", "mclose" | "mpunct")
+    | ("mpunct", "mclose")
+    | (
+      "mpunct"
+      | "minner",
+      "mord"
+      | "mop"
+      | "mbig"
+      | "mopen"
+      | "mpunct"
+      | "minner",
+    ) => Some(spec.thin)
     _ => None
   }
 }
@@ -84,12 +64,9 @@ fn normal_spacing(left : String, right : String, spec : SpacingSpec) -> String? 
 /// Tight (script/scriptscript) spacing table.
 fn tight_spacing(left : String, right : String, spec : SpacingSpec) -> String? {
   match (left, right) {
-    ("mord", "mop") => Some(spec.thin)
-    ("mop", "mord") => Some(spec.thin)
-    ("mop", "mop") => Some(spec.thin)
-    ("mbig", "mord") | ("mbig", "mop") | ("mbig", "minner") => Some(spec.thin)
-    ("mclose", "mop") => Some(spec.thin)
-    ("minner", "mop") => Some(spec.thin)
+    ("mord" | "mop" | "mbig" | "mclose" | "minner", "mop")
+    | ("mop" | "mbig", "mord")
+    | ("mbig", "minner") => Some(spec.thin)
     _ => None
   }
 }
@@ -121,19 +98,13 @@ pub(all) struct SpacableItem {
 /// True when a type to the left of a binary atom cancels its binary spacing.
 /// TeXbook Rules 5-6.
 fn cancels_left_of_bin(ty : String) -> Bool {
-  match ty {
-    "leftmost" | "mbin" | "mopen" | "mrel" | "mop" | "mpunct" | "mbig" => true
-    _ => false
-  }
+  ty is ("leftmost" | "mbin" | "mopen" | "mrel" | "mop" | "mpunct" | "mbig")
 }
 
 ///|
 /// True when a type to the right of a binary atom cancels its binary spacing.
 fn cancels_right_of_bin(ty : String) -> Bool {
-  match ty {
-    "rightmost" | "mrel" | "mclose" | "mpunct" => true
-    _ => false
-  }
+  ty is ("rightmost" | "mrel" | "mclose" | "mpunct")
 }
 
 ///|
@@ -165,7 +136,7 @@ pub fn cancel_bin_atoms(items : Array[SpacableItem]) -> Array[SpacableItem] {
   }
 
   // Handle rightmost boundary
-  if n >= 1 && items[n - 1].atom_type is Some("mbin") {
+  if items[n - 1].atom_type is Some("mbin") {
     items[n - 1] = { ..items[n - 1], atom_type: Some("mord"), }
   }
 
@@ -180,22 +151,16 @@ pub fn join_with_spacing(
   tight : Bool,
   spec : SpacingSpec,
 ) -> String {
-  let n = items.length()
-  guard n > 0 else { return "" }
-  guard n > 1 else { return items[0].text }
-
-  let mut result : String = items[0].text
-  for i = 1; i < n; i = i + 1 {
-    let prev = items[i - 1]
-    let curr = items[i]
-    match (prev.atom_type, curr.atom_type) {
-      (Some(left), Some(right)) =>
-        match math_spacing(left, right, tight, spec) {
-          Some(space) => result = result + space + curr.text
-          None => result = result + curr.text
-        }
-      _ => result = result + curr.text
+  let out = StringBuilder()
+  let mut previous = None
+  for item in items {
+    if previous is Some(left) &&
+      item.atom_type is Some(right) &&
+      math_spacing(left, right, tight, spec) is Some(space) {
+      out.write_string(space)
     }
+    out.write_string(item.text)
+    previous = item.atom_type
   }
-  result
+  out.to_string()
 }

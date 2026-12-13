@@ -151,36 +151,16 @@ fn mathop_handler(
 
 ///|
 fn named_operator_spec() -> FunctionSpec {
-  FunctionSpec::make(named_operator_commands, 0, handler=named_operator_handler)
-}
-
-///|
-#warnings("-unused_error_type")
-fn named_operator_handler(
-  context : FunctionContext,
-  _args : Array[ParseNode],
-  _opt_args : Array[ParseNode?],
-) -> ParseNode raise ParseFailure {
-  named_operator(context.parser.mode, false, context.func_name)
+  FunctionSpec::make(named_operator_commands, 0, handler=(ctx, _, _) => {
+    named_operator(ctx.parser.mode, false, ctx.func_name)
+  })
 }
 
 ///|
 fn limited_named_operator_spec() -> FunctionSpec {
-  FunctionSpec::make(
-    limited_named_operator_commands,
-    0,
-    handler=limited_named_operator_handler,
-  )
-}
-
-///|
-#warnings("-unused_error_type")
-fn limited_named_operator_handler(
-  context : FunctionContext,
-  _args : Array[ParseNode],
-  _opt_args : Array[ParseNode?],
-) -> ParseNode raise ParseFailure {
-  named_operator(context.parser.mode, true, context.func_name)
+  FunctionSpec::make(limited_named_operator_commands, 0, handler=(ctx, _, _) => {
+    named_operator(ctx.parser.mode, true, ctx.func_name)
+  })
 }
 
 ///|

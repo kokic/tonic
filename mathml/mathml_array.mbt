@@ -28,7 +28,6 @@ fn render_array(
   body : Array[Array[@katex.ParseNode]],
   columns : Array[@katex.ArrayColumn]?,
   array_stretch : Double,
-  _row_gaps : Array[@katex.Measurement?],
   hlines : Array[Array[Bool]],
   separation : @katex.ColumnSeparationType?,
   tags : Array[Array[@katex.ParseNode]?]?,
@@ -37,8 +36,8 @@ fn render_array(
   add_jot : Bool,
   state : RenderState,
 ) -> MathMlNode {
-  let rows = Array::makei(body.length(), i => {
-    let row = body[i].map(cell => {
+  let rows = body.mapi((i, cells) => {
+    let row = cells.map(cell => {
       element("mtd", children=[render_group(cell, state)])
     })
     let manual_tag = tags.map_or(false, all_tags => all_tags[i] is Some(_))
@@ -52,9 +51,9 @@ fn render_array(
       element(
         "mtr",
         children=if leqno {
-          [tag_cell] + [glue] + row + [glue]
+          [tag_cell, glue, ..row, glue]
         } else {
-          [glue] + row + [glue] + [tag_cell]
+          [glue, ..row, glue, tag_cell]
         },
       )
     } else {
@@ -63,13 +62,12 @@ fn render_array(
   })
 
   let row_spacing = {
-    guard !(array_stretch == 0.5) else { "0.1em" }
+    guard array_stretch != 0.5 else { "0.1em" }
     em(0.16 + array_stretch - 1 + (if add_jot { 0.09 } else { 0.0 }))
   }
   let attrs = [
     ("rowspacing", row_spacing),
-    ("columnspacing", column_spacing(separation, columns)),
-    ..columns.map_or([], spec => array_column_attributes(spec)),
+    ..array_column_attributes(columns.unwrap_or([]), separation),
     ..row_lines(hlines).map_or([], lines => [("rowlines", lines)]),
   ]
   element("mtable", children=rows, attributes=attrs)
@@ -77,49 +75,41 @@ fn render_array(
 
 ///|
 fn row_lines(hlines : Array[Array[Bool]]) -> String? {
-  guard hlines.length() > 2 else { None }
-  let lines = hlines[1:hlines.length() - 1].map(line => {
-    if line.length() == 0 {
-      "none"
-    } else if line[0] {
-      "dashed"
-    } else {
-      "solid"
+  guard hlines is [_, .. interior, _] && interior.any(line => !line.is_empty()) else {
+    None
+  }
+  let lines = interior.map(line => {
+    match line {
+      [] => "none"
+      [true, ..] => "dashed"
+      [false, ..] => "solid"
     }
   })
-  guard lines.any(line => line != "none") else { None }
   Some(lines.join(" "))
 }
 
 ///|
 fn array_column_attributes(
   columns : Array[@katex.ArrayColumn],
+  separation : @katex.ColumnSeparationType?,
 ) -> Array[(String, String)] {
-  let alignments : Array[String] = columns.fold(init=[], (acc, column) => {
+  let alignments = []
+  let lines = []
+  for column in columns {
     match column {
-      AlignColumn(alignment~, ..) => {
-        let value = match alignment {
-          "l" => "left"
-          "r" => "right"
-          _ => "center"
-        }
-        acc + [value]
-      }
-      SeparatorColumn(..) => acc
-    }
-  })
-  let lines : Array[String] = columns.fold(init=[], (acc, column) => {
-    match column {
+      AlignColumn(alignment="l", ..) => alignments.push("left")
+      AlignColumn(alignment="r", ..) => alignments.push("right")
+      AlignColumn(..) => alignments.push("center")
       SeparatorColumn(separator~) =>
-        acc + [if separator == ":" { "dashed" } else { "solid" }]
-      _ => acc
+        lines.push(if separator == ":" { "dashed" } else { "solid" })
     }
-  })
+  }
   [
-    ..if alignments.length() > 0 {
+    ("columnspacing", column_spacing(separation, alignments.length())),
+    ..if !alignments.is_empty() {
       [("columnalign", alignments.join(" "))]
     },
-    ..if lines.length() > 0 {
+    ..if !lines.is_empty() {
       [("columnlines", lines.join(" "))]
     },
   ]
@@ -131,21 +121,10 @@ fn em(value : Double) -> String {
 }
 
 ///|
-fn column_spacing(
-  kind : @katex.ColumnSeparationType?,
-  columns : Array[@katex.ArrayColumn]?,
-) -> String {
+fn column_spacing(kind : @katex.ColumnSeparationType?, count : Int32) -> String {
   guard kind is Some(kind) else { return "1em" }
   match kind {
     AlignSeparation => {
-      let count = columns.map_or(0, specs => {
-        specs.fold(init=0, (acc, spec) => {
-          match spec {
-            AlignColumn(..) => acc + 1
-            SeparatorColumn(..) => acc
-          }
-        })
-      })
       guard count > 1 else { "" }
       Array::makei(count - 1, index => "\{index % 2}em").join(" ")
     }

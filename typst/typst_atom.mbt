@@ -14,7 +14,7 @@ fn render_op(content : @katex.OperatorContent, state : RenderState) -> String {
   match content {
     SymbolOperator(text) => render_symbol(text)
     NamedOperator(text) => render_named_operator(text)
-    BodyOperator(body) => "op(\{wrap_arg(render_nodes(body, state))})"
+    BodyOperator(body) => math_fn("op", render_nodes(body, state))
   }
 }
 
@@ -44,8 +44,10 @@ fn render_operatorname(
   limits : Bool,
   state : RenderState,
 ) -> String {
-  let text = plain_text_of(body)
-  let content = text.map_or(wrap_arg(render_nodes(body, state)), quote_string)
+  let content = match plain_text_of(body) {
+    Some(text) => quote_string(text)
+    None => wrap_arg(render_nodes(body, state))
+  }
   let limits_arg = if limits { ", limits: #true" } else { "" }
   "op(\{content}\{limits_arg})"
 }

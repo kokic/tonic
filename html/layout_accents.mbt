@@ -67,10 +67,10 @@ fn layout_accent(
       accent_body.set_style("top", ".2em")
     }
     make_vlist(
-      "firstBaseline",
-      0.0,
-      [vlist_elem(body), VKern(-clearance), vlist_elem(accent_body)],
-      options,
+      FirstBaseline(vlist_elem(body), [
+        VKern(-clearance),
+        VElem(vlist_elem(accent_body)),
+      ]),
     )
   } else {
     let accent_body = stretchy_svg(label, Some(base), options)
@@ -82,15 +82,12 @@ fn layout_accent(
     } else {
       []
     }
-    make_vlist(
-      "firstBaseline",
-      0.0,
-      [
-        vlist_elem(body),
-        vlist_elem(accent_body, wrapper_classes=["svg-align"], wrapper_style~),
-      ],
-      options,
+    let accent = vlist_elem(
+      accent_body,
+      wrapper_classes=["svg-align"],
+      wrapper_style~,
     )
+    make_vlist(FirstBaseline(vlist_elem(body), [VElem(accent)]))
   }
   let result = wrap_base(
     make_span(["mord", "katex-accent"], [accent_body], options~),
@@ -115,15 +112,9 @@ fn layout_accent_under(
   let inner = build_group(base, options)
   let accent = stretchy_svg(label, Some(base), options)
   let kern = if label == "\\utilde" { 0.12 } else { 0.0 }
+  let accent = vlist_elem(accent, wrapper_classes=["svg-align"])
   let vlist = make_vlist(
-    "top",
-    inner.height,
-    [
-      vlist_elem(accent, wrapper_classes=["svg-align"]),
-      VKern(kern),
-      vlist_elem(inner),
-    ],
-    options,
+    Top(inner.height, [VElem(accent), VKern(kern), VElem(vlist_elem(inner))]),
   )
   make_span(["mord", "accentunder"], [vlist], options~)
 }
@@ -139,28 +130,15 @@ fn layout_horiz_brace(
 ) -> HtmlNode {
   let body = build_group(base, options.base_style(0))
   let brace = stretchy_svg(label, Some(base), options)
+  let mark = VElem(vlist_elem(brace, wrapper_classes=["svg-align"]))
   let vlist = if over {
-    make_vlist(
-      "firstBaseline",
-      0.0,
-      [
-        vlist_elem(body),
-        VKern(0.1),
-        vlist_elem(brace, wrapper_classes=["svg-align"]),
-      ],
-      options,
-    )
+    FirstBaseline(vlist_elem(body), [VKern(0.1), mark])
   } else {
-    make_vlist(
-      "bottom",
-      body.depth + 0.1 + brace.height,
-      [
-        vlist_elem(brace, wrapper_classes=["svg-align"]),
-        VKern(0.1),
-        vlist_elem(body),
-      ],
-      options,
-    )
+    Bottom(body.depth + 0.1 + brace.height, [
+      mark,
+      VKern(0.1),
+      VElem(vlist_elem(body)),
+    ])
   }
   fn brace_span(content : HtmlNode) -> HtmlNode {
     make_span(
@@ -169,7 +147,7 @@ fn layout_horiz_brace(
       options~,
     )
   }
-  let wrapped = wrap_base(brace_span(vlist))
+  let wrapped = wrap_base(brace_span(make_vlist(vlist)))
   guard annotation is Some(node) else { return wrapped }
   let style = if over {
     style_sup(options.style)
@@ -181,22 +159,17 @@ fn layout_horiz_brace(
     options.with_style(style),
     base_options=options,
   )
+  let label = VElem(vlist_elem(scripts))
   let annotated = if over {
-    make_vlist(
-      "firstBaseline",
-      0.0,
-      [vlist_elem(wrapped), VKern(0.2), vlist_elem(scripts)],
-      options,
-    )
+    FirstBaseline(vlist_elem(wrapped), [VKern(0.2), label])
   } else {
-    make_vlist(
-      "bottom",
-      wrapped.depth + 0.2 + scripts.height + scripts.depth,
-      [vlist_elem(scripts), VKern(0.2), vlist_elem(wrapped)],
-      options,
-    )
+    Bottom(wrapped.depth + 0.2 + scripts.height + scripts.depth, [
+      label,
+      VKern(0.2),
+      VElem(vlist_elem(wrapped)),
+    ])
   }
-  brace_span(annotated)
+  brace_span(make_vlist(annotated))
 }
 
 ///|
@@ -254,6 +227,6 @@ fn layout_xarrow(
       vlist_elem(lower, shift=-axis + lower.height + 0.5 * arrow.height + 0.111),
     )
   }
-  let vlist = make_vlist("individualShift", 0.0, children, options)
+  let vlist = make_vlist(IndividualShift(children))
   make_span(["mrel", "x-arrow"], [vlist], options~)
 }

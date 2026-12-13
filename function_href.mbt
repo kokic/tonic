@@ -40,13 +40,7 @@ fn href_handler(
 ) -> ParseNode raise ParseFailure {
   let href = href_argument(args, 0, context.func_name)
   let body = require_function_arg(args, 1, context.func_name)
-  if context.parser.is_trusted(
-      UrlTrust(command="\\href", url=href, protocol=None),
-    ) {
-    Href(mode=context.parser.mode, href~, body=ord_argument(body))
-  } else {
-    body
-  }
+  context.wrap_href("\\href", href, body)
 }
 
 ///|
@@ -56,29 +50,31 @@ fn url_handler(
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   let href = href_argument(args, 0, context.func_name)
-  let chars = href
-    .to_array()
-    .map(char => {
+  let chars = [
+    for ch in href => {
       TextOrd(
         mode=Text,
         loc=None,
-        text=if char == '~' {
-          "\\textasciitilde"
-        } else {
-          String::from_array([char])
-        },
+        text=if ch == '~' { "\\textasciitilde" } else { ch.to_string() },
       )
-    })
+    }
+  ]
   let body = ParseNode::Text(
     mode=context.parser.mode,
     font="\\texttt",
     body=chars,
   )
-  if context.parser.is_trusted(
-      UrlTrust(command="\\url", url=href, protocol=None),
-    ) {
-    Href(mode=context.parser.mode, href~, body=ord_argument(body))
-  } else {
-    body
-  }
+  context.wrap_href("\\url", href, body)
+}
+
+///|
+fn FunctionContext::wrap_href(
+  self : FunctionContext,
+  command : String,
+  href : String,
+  body : ParseNode,
+) -> ParseNode {
+  let trust = UrlTrust(command~, url=href, protocol=None)
+  guard self.parser.is_trusted(trust) else { return body }
+  Href(mode=self.parser.mode, href~, body=ord_argument(body))
 }

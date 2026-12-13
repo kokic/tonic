@@ -19,15 +19,8 @@ fn math_char_is_italic(ch : Char) -> Bool {
 
 ///|
 fn math_char_variant(ch : Char, variant : String) -> String {
-  if variant == "auto" {
-    if math_char_is_italic(ch) {
-      "italic"
-    } else {
-      "normal"
-    }
-  } else {
-    variant
-  }
+  guard variant == "auto" else { return variant }
+  if math_char_is_italic(ch) { "italic" } else { "normal" }
 }
 
 ///|
@@ -390,14 +383,8 @@ fn atom_render_pmb(
 
 ///|
 fn atom_render_verb(body : String, star : Bool) -> Box raise RenderError {
-  let out = StringBuilder()
-  for ch in body {
-    match ch {
-      ' ' => out.write_char(if star { '\u{2423}' } else { '\u{00A0}' })
-      _ => out.write_char(ch)
-    }
-  }
-  math_chars(out.to_string(), "monospace")
+  let space = if star { "\u{2423}" } else { "\u{00A0}" }
+  math_chars(body.replace_all(old=" ", new=space), "monospace")
 }
 
 ///|
@@ -426,10 +413,8 @@ fn atom_render_atom(
   family : @katex.AtomFamily,
   ctx : Context,
 ) -> Box raise RenderError {
-  let variant = match family {
-    @katex.AtomFamily::Mop => upright_variant(token_variant(mode, ctx))
-    _ => token_variant(mode, ctx)
-  }
+  let variant = token_variant(mode, ctx)
+  let variant = if family is Mop { upright_variant(variant) } else { variant }
   math_chars(symbol_or_error(text, mode), variant)
 }
 
@@ -504,23 +489,17 @@ fn atom_node(node : @katex.ParseNode, ctx : Context) -> Box? raise RenderError {
       if is_not_mathml(mathml) {
         Some(not_alone_box())
       } else {
-        Some(html_mathml_box(html, mathml, ctx))
+        let box = semantic_mathml_box(html, mathml, ctx)
+        Some(box.unwrap_or_else(() => expression(html, ctx)))
       }
     @katex.ParseNode::OrdGroup(body~, ..) => Some(expression(body, ctx))
-    @katex.ParseNode::TextOrd(text~, mode~, ..) =>
-      Some(atom_render_token(text, mode, ctx))
-    @katex.ParseNode::MathOrd(text~, mode~, ..) =>
+    @katex.ParseNode::TextOrd(text~, mode~, ..)
+    | @katex.ParseNode::MathOrd(text~, mode~, ..)
+    | @katex.ParseNode::AccentToken(text~, mode~, ..) =>
       Some(atom_render_token(text, mode, ctx))
     @katex.ParseNode::Spacing(text~, ..) => Some(atom_render_spacing(text, ctx))
-    @katex.ParseNode::AccentToken(text~, mode~, ..) =>
-      Some(atom_render_token(text, mode, ctx))
     @katex.ParseNode::OperatorToken(text~, mode~, ..) =>
-      Some(
-        math_chars(
-          symbol_or_error(text, mode),
-          upright_variant(token_variant(mode, ctx)),
-        ),
-      )
+      Some(atom_render_atom(text, mode, @katex.AtomFamily::Mop, ctx))
     @katex.ParseNode::Verb(body~, star~, ..) =>
       Some(atom_render_verb(body, star))
     @katex.ParseNode::Atom(text~, mode~, family~, ..) =>

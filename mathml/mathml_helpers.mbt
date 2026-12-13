@@ -40,15 +40,6 @@ fn size_multiplier(size : Int32) -> String {
 }
 
 ///|
-fn contains_ascii_digit(value : String) -> Bool {
-  for character in value {
-    guard character >= '0' && character <= '9' else { continue }
-    return true
-  }
-  false
-}
-
-///|
 fn verb_text(value : String, star : Bool) -> String {
   value.replace_all(old=" ", new=if star { "␣" } else { "\u{00A0}" })
 }

@@ -1,90 +1,45 @@
 ///|
-fn render_array(node : @katex.ParseNode, state : RenderState) -> String {
-  match node {
-    Array(body~, columns~, hlines_before_row~, ..) if has_hlines(
-        hlines_before_row,
-      ) => render_array_table(body, columns, hlines_before_row, state)
-    Array(body~, columns~, column_separation_type=None, ..) =>
-      render_mat_body(body, columns, "#none", state)
-    Array(
-      body~,
-      column_separation_type=Some(@katex.ColumnSeparationType::AlignSeparation),
-      ..
-    ) => aligned_rows(body, state).join(" \\ ")
-    Array(
-      column_separation_type=Some(
-        @katex.ColumnSeparationType::AlignAtSeparation,
-      ),
-      ..
-    ) => unsupported_comment("alignat")
-    Array(
-      body~,
-      columns~,
-      tags=None,
-      column_separation_type=Some(GatherSeparation),
-      ..
-    ) => render_mat_body(body, columns, "#none", state)
-    Array(column_separation_type=Some(GatherSeparation), ..) =>
-      unsupported_comment("gather")
-    Array(
-      body~,
-      columns~,
-      column_separation_type=Some(@katex.ColumnSeparationType::SmallSeparation),
-      ..
-    ) => render_substack(body, columns, state)
-    Array(
-      column_separation_type=Some(@katex.ColumnSeparationType::CdSeparation),
-      ..
-    ) => unsupported_comment("cd")
-    _ => ""
-  }
-}
-
-///|
-fn has_hlines(hlines_before_row : Array[Array[Bool]]) -> Bool {
-  hlines_before_row.any(row => row.length() > 0)
-}
-
-///|
-fn render_leftright_array(
-  array : @katex.ParseNode,
-  left : String,
-  right : String,
+fn render_array(
+  node : @katex.ParseNode,
   state : RenderState,
+  delims? : (String, String),
 ) -> String {
-  match array {
-    Array(body~, columns~, hlines_before_row~, ..) if has_hlines(
-        hlines_before_row,
-      ) =>
-      wrap_lr(
-        render_array_table(body, columns, hlines_before_row, state),
-        left,
-        right,
-      )
-    Array(body~, columns~, column_separation_type=None, ..) if is_left_brace(
-        left,
-      ) &&
-      @backend.is_null_delimiter(right) &&
-      columns.map_or(false, all_l) => render_cases(body, state)
-    Array(body~, columns~, hlines_before_row~, column_separation_type=None, ..) if columns.map_or(
-        false, contains_separator,
-      ) =>
-      wrap_lr(
-        render_array_table(body, columns, hlines_before_row, state),
-        left,
-        right,
-      )
-    Array(body~, columns~, column_separation_type=None, ..) =>
-      render_mat_body(body, columns, mat_delim(left, right), state)
-    Array(body~, column_separation_type=Some(AlignSeparation), ..) => {
+  guard node is Array(
+    body~, columns~, hlines_before_row~, column_separation_type~, tags~, ..
+  ) else { return "" }
+  let (left, right) = delims.unwrap_or((".", "."))
+  let content = match column_separation_type {
+    _ if hlines_before_row.any(row => !row.is_empty()) =>
+      render_array_table(body, columns, hlines_before_row, state)
+    Some(GatherSeparation) if tags is Some(_) => unsupported_comment("gather")
+    None | Some(GatherSeparation) => {
+      guard !columns.map_or(false, contains_separator) else {
+        render_array_table(body, columns, [], state)
+      }
+      guard column_separation_type is None else {
+        render_mat_body(body, columns, "#none", state)
+      }
+      if left is ("\\{" | "{" | "\\lbrace") &&
+        @backend.is_null_delimiter(right) &&
+        columns is Some(cols) &&
+        cols.all(col => col is AlignColumn(alignment="l", ..)) {
+        return render_cases(body, state)
+      }
+      return render_mat_body(body, columns, mat_delim(left, right), state)
+    }
+    Some(AlignSeparation) => {
+      guard delims is Some(_) else { aligned_rows(body, state).join(" \\ ") }
       // A linebreak inside `lr` doesn't make the fences span the rows.
       // One matrix cell per aligned row keeps its `&` alignment points.
       let child = { ..state.reduced(), in_arg: true, }
       let rows = aligned_rows(body, child).join("; ")
-      "mat(\{rows}, delim: \{mat_delim(left, right)})"
+      return "mat(\{rows}, delim: \{mat_delim(left, right)})"
     }
-    _ => wrap_lr(render_array(array, state), left, right)
+    Some(AlignAtSeparation) => unsupported_comment("alignat")
+    Some(SmallSeparation) => render_substack(body, columns, state)
+    Some(CdSeparation) => unsupported_comment("cd")
   }
+  wrap_lr(content, left, right)
 }
 
 ///|
@@ -113,32 +68,18 @@ fn delim_value(delim : String) -> String {
 }
 
 ///|
-fn is_left_brace(left : String) -> Bool {
-  left == "\\{" || left == "{" || left == "\\lbrace"
-}
-
-///|
-fn all_l(columns : Array[@katex.ArrayColumn]) -> Bool {
-  columns.all(column => column is AlignColumn(alignment="l", ..))
-}
-
-///|
 fn render_mat_body(
   body : Array[Array[@katex.ParseNode]],
   columns : Array[@katex.ArrayColumn]?,
   delim : String,
   state : RenderState,
 ) -> String {
-  if columns.map_or(false, contains_separator) {
-    render_array_table(body, columns, [], state)
-  } else {
-    let rows = body
-      .map(row => row.map(cell => render_native_cell(cell, state)).join(", "))
-      .join("; ")
-    guard rows != "" else { unsupported_comment("empty array") }
-    let align_arg = columns.bind(column_align_args).unwrap_or("")
-    "mat(\{rows}, delim: \{delim}\{align_arg})"
-  }
+  let rows = body
+    .map(row => row.map(cell => render_native_cell(cell, state)).join(", "))
+    .join("; ")
+  guard !rows.is_empty() else { unsupported_comment("empty array") }
+  let align_arg = columns.bind(column_align_args).unwrap_or("")
+  "mat(\{rows}, delim: \{delim}\{align_arg})"
 }
 
 ///|
@@ -152,29 +93,12 @@ fn render_substack(
   columns : Array[@katex.ArrayColumn]?,
   state : RenderState,
 ) -> String {
-  if is_single_column(columns) {
-    render_stack_rows(body, { ..state.reduced(), in_arg: true, })
-  } else {
-    unsupported_comment("smallmatrix")
+  guard columns is (None | Some([]) | Some([AlignColumn(..)])) else {
+    return unsupported_comment("smallmatrix")
   }
-}
-
-///|
-/// A `\substack` column spec has no separators and at most one alignment
-/// column; a multi-column `smallmatrix` stays unsupported.
-fn is_single_column(columns : Array[@katex.ArrayColumn]?) -> Bool {
-  columns.map_or(true, cols => {
-    cols.length() <= 1 && cols.all(col => col is AlignColumn(..))
-  })
-}
-
-///|
-fn render_stack_rows(
-  body : Array[Array[@katex.ParseNode]],
-  state : RenderState,
-) -> String {
+  let child = { ..state.reduced(), in_arg: true, }
   let rows = body
-    .map(row => row.map(cell => render_cell(cell, state)).join(", "))
+    .map(row => row.map(cell => render_cell(cell, child)).join(", "))
     .join("; ")
   guard rows != "" else { unsupported_comment("empty array") }
   "mat(\{rows}, delim: #none)"
@@ -184,21 +108,12 @@ fn render_stack_rows(
 /// Typst `mat` only supports a single uniform alignment, so per-column specs
 /// are emitted only when every column agrees.
 fn column_align_args(columns : Array[@katex.ArrayColumn]) -> String? {
-  let aligns = columns.map(column_align)
-  guard aligns is [first, ..] else { return None }
-  if aligns.all(align => align == first) && first != "center" {
-    Some(", align: #\{first}")
-  } else {
-    None
+  guard columns is [AlignColumn(alignment~, ..), .. rest] &&
+    alignment is ("l" | "r") &&
+    rest.all(col => col is AlignColumn(alignment=other, ..) && other == alignment) else {
+    return None
   }
-}
-
-///|
-fn column_align(column : @katex.ArrayColumn) -> String {
-  match column {
-    AlignColumn(alignment~, ..) => align_name(alignment)
-    _ => "center"
-  }
+  Some(", align: #\{align_name(alignment)}")
 }
 
 ///|
@@ -219,15 +134,6 @@ fn render_array_table(
   hlines_before_row : Array[Array[Bool]],
   state : RenderState,
 ) -> String {
-  let ncols = columns.map_or_else(
-    () => {
-      match body {
-        [row, ..] => row.length()
-        _ => 0
-      }
-    },
-    cols => cols.filter(col => col is AlignColumn(..)).length(),
-  )
   let vline_boundaries : Set[Int32] = Set([])
   let aligns : Array[String] = []
   for col in columns.unwrap_or([]) {
@@ -236,59 +142,33 @@ fn render_array_table(
       SeparatorColumn(..) => vline_boundaries.insert(aligns.length())
     }
   }
+  let ncols = match (columns, body) {
+    (None, [row, ..]) => row.length()
+    _ => aligns.length()
+  }
   let lines : Array[String] = [
     "#table(",
     "  columns: \{ncols},",
     "  align: \{render_table_align(aligns)},",
     "  stroke: none,",
   ]
-  for i in 0..<body.length() {
+  for i in 0..<=body.length() {
     if hlines_before_row.get(i) is Some(row_lines) && !row_lines.is_empty() {
       lines.push("  \{render_table_hline(row_lines)},")
     }
-    if i == 0 {
-      lines.push(
-        "  \{table_row(body[0], vline_boundaries, ncols, state).join(", ")},",
-      )
-    } else {
-      lines.push("  \{row_cells(body[i], state).join(", ")},")
+    guard body.get(i) is Some(row) else { break }
+    let cells = row.mapi((j, cell) => {
+      let content = "[$\{render_cell(cell, state)}$]"
+      guard i == 0 && vline_boundaries.contains(j) else { content }
+      "table.vline(), \{content}"
+    })
+    if i == 0 && vline_boundaries.contains(ncols) {
+      cells.push("table.vline()")
     }
-  }
-  if hlines_before_row.get(body.length()) is Some(row_lines) &&
-    !row_lines.is_empty() {
-    lines.push("  \{render_table_hline(row_lines)},")
+    lines.push("  \{cells.join(", ")},")
   }
   lines.push(")")
   lines.join("\n")
-}
-
-///|
-fn row_cells(
-  row : Array[@katex.ParseNode],
-  state : RenderState,
-) -> Array[String] {
-  row.map(cell => "[$\{render_cell(cell, state)}$]")
-}
-
-///|
-fn table_row(
-  row : Array[@katex.ParseNode],
-  vline_boundaries : Set[Int32],
-  ncols : Int32,
-  state : RenderState,
-) -> Array[String] {
-  let cells = row.mapi((j, cell) => {
-    let content = "[$\{render_cell(cell, state)}$]"
-    if vline_boundaries.contains(j) {
-      "table.vline(), \{content}"
-    } else {
-      content
-    }
-  })
-  if vline_boundaries.contains(ncols) {
-    cells.push("table.vline()")
-  }
-  cells
 }
 
 ///|

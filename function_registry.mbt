@@ -1,6 +1,5 @@
 ///|
 #derive(ToJson)
-#warnings("-unused_constructor")
 pub(all) enum ArgType {
   ColorArg
   SizeArg
@@ -54,7 +53,6 @@ priv enum FunctionCompletionForm {
 }
 
 ///|
-#warnings("-unused_field")
 pub(all) struct FunctionSpec {
   names : Array[String]
   num_args : Int32
@@ -156,18 +154,8 @@ fn relax_spec() -> FunctionSpec {
     0,
     allowed_in_argument=true,
     allowed_in_text=true,
-    handler=relax_handler,
+    handler=(context, _, _) => Internal(mode=context.parser.mode),
   )
-}
-
-///|
-#warnings("-unused_error_type")
-fn relax_handler(
-  _context : FunctionContext,
-  _args : Array[ParseNode],
-  _opt_args : Array[ParseNode?],
-) -> ParseNode raise ParseFailure {
-  Internal(mode=_context.parser.mode)
 }
 
 ///|

@@ -51,11 +51,7 @@ fn array_columns(
   arg : ParseNode,
   name : String,
 ) -> Array[ArrayColumn] raise ParseFailure {
-  let nodes = match arg {
-    OrdGroup(body~, ..) => body
-    _ => [arg]
-  }
-  nodes.map(node => {
+  ord_argument(arg).map(node => {
     let text = match node {
       Atom(text~, ..)
       | MathOrd(text~, ..)

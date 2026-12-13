@@ -46,7 +46,7 @@ fn is_atomic_expression(node : @katex.ParseNode) -> Bool {
     | Color(body~, ..)
     | Href(body~, ..)
     | Html(body~, ..)
-    | OrdGroup(body~, ..) => body.length() == 1 && is_atomic_expression(body[0])
+    | OrdGroup(body~, ..) => body is [single] && is_atomic_expression(single)
     // --- Transparent single-body wrappers (delegate to body) ---
     Accent(base~, ..) => is_atomic_expression(base)
     Smash(body~, ..)

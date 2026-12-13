@@ -163,31 +163,12 @@ fn expression_collect(
   ctx : Context,
 ) -> Array[ExpressionItem] raise RenderError {
   let items : Array[ExpressionItem] = []
-  let mut index = 0
-  while index < nodes.length() {
-    let node = nodes[index]
-    // `\not` is a marker for the following relation, not a glyph of its own.
-    if is_not_marker(node) {
-      if index + 1 < nodes.length() {
-        let target = nodes[index + 1]
-        items.push({
-          box: not_negated_box(target, ctx),
-          atom_type: node_atom_type(target),
-          scale: 1.0,
-          tight: !ctx.display && ctx.level >= 1,
-        })
-        index += 2
-      } else {
-        items.push({
-          box: not_alone_box(),
-          atom_type: Some("mrel"),
-          scale: 1.0,
-          tight: !ctx.display && ctx.level >= 1,
-        })
-        index += 1
-      }
-      continue
-    }
+  let tight = !ctx.display && ctx.level >= 1
+  let push = (box : Box, atom_type : String?) => {
+    items.push({ box, atom_type, scale: 1.0, tight, })
+  }
+  for rest = nodes[:] {
+    guard rest is [node, .. tail] else { break items }
     match node {
       @katex.ParseNode::Styling(body~, style~, reset_font~, ..) => {
         let (child, factor) = expression_style_context(ctx, style, reset_font)
@@ -216,7 +197,8 @@ fn expression_collect(
             expression_wrap_href(box, href)
           }),
         )
-      @katex.ParseNode::Html(body~, ..) =>
+      @katex.ParseNode::Html(body~, ..)
+      | @katex.ParseNode::OrdGroup(body~, semisimple=true, ..) =>
         items.append(expression_collect(body, ctx))
       @katex.ParseNode::MathChoice(display~, text~, script~, scriptscript~, ..) =>
         items.append(
@@ -228,18 +210,19 @@ fn expression_collect(
           ),
         )
       @katex.ParseNode::HtmlMathML(html~, mathml~, ..) =>
-        if uses_semantic_mathml(mathml) {
-          items.push({
-            box: html_mathml_box(html, mathml, ctx),
-            atom_type: node_atom_type(node),
-            scale: 1.0,
-            tight: !ctx.display && ctx.level >= 1,
-          })
+        if is_not_mathml(mathml) {
+          // `\not` consumes the following relation when one is present.
+          guard tail is [target, .. rest] else {
+            push(not_alone_box(), Some("mrel"))
+            break items
+          }
+          push(not_negated_box(target, ctx), node_atom_type(target))
+          continue rest
+        } else if semantic_mathml_box(html, mathml, ctx) is Some(box) {
+          push(box, node_atom_type(node))
         } else {
           items.append(expression_collect(html, ctx))
         }
-      @katex.ParseNode::OrdGroup(body~, semisimple=true, ..) =>
-        items.append(expression_collect(body, ctx))
       @katex.ParseNode::Phantom(body~, ..) =>
         items.append(
           expression_collect(body, ctx).map(item => {
@@ -247,17 +230,10 @@ fn expression_collect(
             box: { ..item.box, svg: "", },
           }),
         )
-      _ =>
-        items.push({
-          box: render_node(node, ctx),
-          atom_type: node_atom_type(node),
-          scale: 1.0,
-          tight: !ctx.display && ctx.level >= 1,
-        })
+      _ => push(render_node(node, ctx), node_atom_type(node))
     }
-    index += 1
+    continue tail
   }
-  items
 }
 
 ///|
@@ -338,8 +314,8 @@ fn node_atom_type(node : @katex.ParseNode) -> String? {
     | @katex.ParseNode::HBox(body~, ..)
     | @katex.ParseNode::Href(body~, ..)
     | @katex.ParseNode::Html(body~, ..) =>
-      match body.filter(n => node_atom_type(n) is Some(_)) {
-        [single] => node_atom_type(single)
+      match body.filter_map(node_atom_type) {
+        [single] => Some(single)
         _ => Some("mord")
       }
     @katex.ParseNode::Spacing(..)

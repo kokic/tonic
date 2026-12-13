@@ -7,10 +7,9 @@ pub(all) enum MacroReplacement {
 }
 
 ///|
-#warnings("-unused_field")
 priv enum ExpansionStep {
   NotExpanded
-  Expanded(Int32)
+  Expanded
 }
 
 ///|
@@ -67,7 +66,7 @@ pub fn MacroContext::mode(self : MacroContext) -> Mode {
 pub fn MacroContext::consume_macro_arg(
   self : MacroContext,
 ) -> Array[Token] raise ParseFailure {
-  self.consume_arg(None).tokens
+  self.consume_arg([]).tokens
 }
 
 ///|
@@ -141,19 +140,14 @@ fn MacroContext::scan_argument(
   self : MacroContext,
   optional : Bool,
 ) -> Token? raise ParseFailure {
-  if optional {
-    self.consume_spaces_raw()
-    if self.peek_raw().text != "[" {
-      None
-    } else {
-      let start = self.next_raw()
-      let arg = self.consume_arg(Some(["]"]))
-      Some(self.push_argument_job(start, arg))
-    }
-  } else {
-    let arg = self.consume_arg(None)
+  guard optional else {
+    let arg = self.consume_arg([])
     Some(self.push_argument_job(arg.start, arg))
   }
+  self.consume_spaces_raw()
+  guard self.peek_raw().text == "[" else { None }
+  let start = self.next_raw()
+  Some(self.push_argument_job(start, self.consume_arg(["]"])))
 }
 
 ///|
@@ -162,110 +156,57 @@ fn MacroContext::push_argument_job(
   start : Token,
   arg : MacroArgument,
 ) -> Token {
-  let eof = arg.end.loc.map_or(Token::make("EOF"), loc => {
-    Token::make("EOF", loc~)
-  })
-  self.push_raw(eof)
+  self.push_raw(Token::make("EOF", loc?=arg.end.loc))
   self.push_tokens(arg.tokens)
   start.range(arg.end, "")
 }
 
 ///|
-/// True when `token` completes the current delimiter in a multi-token
-/// delimiter sequence. A `{` delimiter matches at depth 1 (the level just
-/// inside the macro call); every other delimiter only matches at depth 0, so
-/// a delimiter inside a braced argument never closes the argument early.
-fn delimiter_is_active(
-  delimiters : Array[String],
-  match_index : Int32,
-  depth : Int32,
-  token : Token,
-) -> Bool {
-  delimiters
-  .get(match_index)
-  .map_or(false, delimiter => {
-    (depth == 0 || (depth == 1 && delimiter == "{")) && token.text == delimiter
-  })
-}
-
-///|
-fn expected_argument_delimiter(
-  delimiters : Array[String]?,
-  match_index : Int32,
-) -> String {
-  delimiters.map_or("}", values => values.get(match_index).unwrap_or("}"))
-}
-
-///|
-fn normalize_consumed_argument(
-  start : Token,
-  tokens : Array[Token],
-) -> Array[Token] {
-  if start.text == "{" && tokens.last() is Some(last) && last.text == "}" {
-    tokens[1:tokens.length() - 1].to_owned()
-  } else {
-    tokens
-  }
-}
-
-///|
-/// Consumes one macro argument from the token stack.
-///
-/// Tokens are popped until the argument closes: an undelimited argument ends
-/// when the brace depth returns to 0 (spaces are skipped first), a delimited
-/// argument ends when the delimiter sequence in `delimiters` has been matched
-/// in order at the top level. `{`/`}` are balanced throughout, a `}` at depth
-/// 0 is an "Extra }" error, and an unterminated argument reports the expected
-/// closing delimiter. The consumed tokens are normalized (the surrounding
-/// braces of a braced argument are stripped, see `normalize_consumed_argument`)
-/// and the end token is the one that closed the argument.
+/// An empty delimiter consumes one token or balanced group, skipping spaces.
+/// Delimiters match at depth zero, except `{` just inside the group it opens.
 fn MacroContext::consume_arg(
   self : MacroContext,
-  delimiters : Array[String]?,
+  delimiters : ArrayView[String],
 ) -> MacroArgument raise ParseFailure {
-  let is_delimited = delimiters.map_or(false, values => !values.is_empty())
-  if !is_delimited {
+  if delimiters.is_empty() {
     self.consume_spaces_raw()
   }
   let start = self.peek_raw()
   let tokens : Array[Token] = []
   let mut depth = 0
-  let mut delimiter_match = 0
-  for ;; {
+  let end = for remaining = delimiters {
     let token = self.next_raw()
     tokens.push(token)
-    if token.text == "{" {
-      depth = depth + 1
-    } else if token.text == "}" {
-      depth = depth - 1
-      if depth == -1 {
+    match token.text {
+      "{" => depth += 1
+      "}" if depth == 0 =>
         raise InvalidArgument(message="Extra }", loc=token.loc)
+      "}" => depth -= 1
+      "EOF" => {
+        let expected = remaining.get(0).unwrap_or("}")
+        raise InvalidArgument(
+          message="Unexpected end of input in a macro argument, expected '\{expected}'",
+          loc=token.loc,
+        )
       }
-    } else if token.text == "EOF" {
-      raise InvalidArgument(
-        message="Unexpected end of input in a macro argument, expected '\{expected_argument_delimiter(delimiters, delimiter_match)}'",
-        loc=token.loc,
-      )
+      _ => ()
     }
-    if delimiters is Some(values) && is_delimited {
-      if delimiter_is_active(values, delimiter_match, depth, token) {
-        delimiter_match = delimiter_match + 1
-        if delimiter_match == values.length() {
-          for _ in 0..<delimiter_match {
-            let _ = tokens.pop()
-          }
-          let normalized = normalize_consumed_argument(start, tokens)
-          break { start, end: token, tokens: normalized, }
-        }
-      } else {
-        delimiter_match = 0
+    match remaining {
+      [] if depth == 0 => break token
+      [expected, .. rest] if token.text == expected &&
+        (depth == 0 || (depth == 1 && expected == "{")) => {
+        guard rest.is_empty() else { continue rest }
+        tokens.truncate(tokens.length() - delimiters.length())
+        break token
       }
-    }
-    if depth == 0 && !is_delimited {
-      let normalized = normalize_consumed_argument(start, tokens)
-      break { start, end: token, tokens: normalized, }
+      _ => continue delimiters
     }
   }
+  let tokens = match tokens {
+    [{ text: "{", .. }, .. inner, { text: "}", .. }] => inner.to_owned()
+    _ => tokens
+  }
+  { start, end, tokens, }
 }
 
 ///|
@@ -274,29 +215,32 @@ fn MacroContext::consume_args(
   num_args : Int32,
   delimiters : Array[Array[String]]?,
 ) -> Array[Array[Token]] raise ParseFailure {
-  if delimiters is Some(values) && values.length() != num_args + 1 {
+  guard delimiters is Some(values) else {
+    let args : Array[Array[Token]] = []
+    for _ in 0..<num_args {
+      args.push(self.consume_macro_arg())
+    }
+    return args
+  }
+  guard values.length() == num_args + 1 else {
     raise InvalidArgument(
       message="The length of delimiters doesn't match the number of args!",
       loc=None,
     )
   }
-  if delimiters is Some(values) && values.get(0) is Some(prefix) {
-    for expected in prefix {
-      let token = self.next_raw()
-      if token.text != expected {
-        raise InvalidArgument(
-          message="Use of the macro doesn't match its definition",
-          loc=token.loc,
-        )
-      }
+  guard values is [prefix, .. parameters] else { [] }
+  for expected in prefix {
+    let token = self.next_raw()
+    guard token.text == expected else {
+      raise InvalidArgument(
+        message="Use of the macro doesn't match its definition",
+        loc=token.loc,
+      )
     }
   }
-  let args : Array[Array[Token]] = []
-  for index in 0..<num_args {
-    let argument_delimiters = delimiters.bind(values => values.get(index + 1))
-    args.push(self.consume_arg(argument_delimiters).tokens)
-  }
-  args
+  [
+    for delimiter in parameters => self.consume_arg(delimiter[:]).tokens
+  ]
 }
 
 ///|
@@ -311,12 +255,9 @@ fn MacroContext::count_expansion(
 }
 
 ///|
-fn placeholder_number(text : String) -> Int32? {
-  if text.length() == 1 && text[0] >= '1' && text[0] <= '9' {
-    Some(text[0].to_int() - ('0' : UInt16).to_int())
-  } else {
-    None
-  }
+fn placeholder_number(digit : Char) -> Int32? {
+  guard digit is '1'..<='9' else { None }
+  Some(digit.to_int() - '0')
 }
 
 ///|
@@ -328,13 +269,13 @@ fn substitute_macro_arguments(
   args : Array[Array[Token]],
 ) -> Array[Token] raise ParseFailure {
   let output : Array[Token] = []
-  for index = 0; index < tokens.length(); {
-    let token = tokens[index]
+  for rest = tokens[:] {
+    guard rest is [token, .. tail] else { break output }
     guard token.text == "#" else {
       output.push(token)
-      continue index + 1
+      continue tail
     }
-    guard tokens.get(index + 1) is Some(next) else {
+    guard tail is [next, .. tail] else {
       raise InvalidArgument(
         message="Incomplete placeholder at end of macro body",
         loc=token.loc,
@@ -342,18 +283,17 @@ fn substitute_macro_arguments(
     }
     if next.text == "#" {
       output.push(next)
-      continue index + 2
+    } else {
+      guard next.text is [digit] && placeholder_number(digit) is Some(number) &&
+        args.get(number - 1) is Some(argument) else {
+        raise InvalidArgument(
+          message="Not a valid argument number",
+          loc=next.loc,
+        )
+      }
+      output.append(argument)
     }
-    guard placeholder_number(next.text) is Some(number) else {
-      raise InvalidArgument(message="Not a valid argument number", loc=next.loc)
-    }
-    guard args.get(number - 1) is Some(argument) else {
-      raise InvalidArgument(message="Not a valid argument number", loc=next.loc)
-    }
-    output.append(argument)
-    continue index + 2
-  } nobreak {
-    output
+    continue tail
   }
 }
 
@@ -387,13 +327,12 @@ fn MacroContext::expand_once(
         substitute_macro_arguments(value.tokens, args)
       }
       self.push_tokens(tokens)
-      Expanded(tokens.length())
+      Expanded
     }
   }
 }
 
 ///|
-#warnings("-unused_value")
 fn MacroContext::expand_after_future(
   self : MacroContext,
 ) -> Token raise ParseFailure {
@@ -407,7 +346,7 @@ fn MacroContext::expand_next_token(
 ) -> Token raise ParseFailure {
   for ;; {
     match self.expand_once() {
-      Expanded(_) => continue
+      Expanded => continue
       NotExpanded => {
         guard self.stack.pop() is Some(token) else {
           raise InternalInvariant(message="Empty token stack")
@@ -440,7 +379,7 @@ pub fn MacroContext::expand_tokens(
   let output : Array[Token] = []
   while !nested.stack.is_empty() {
     match nested.expand_once(expandable_only=true) {
-      Expanded(_) => ()
+      Expanded => ()
       NotExpanded => {
         let token = nested.next_raw()
         if token.text == "EOF" {
@@ -471,46 +410,25 @@ fn MacroContext::expand_macro(
 }
 
 ///|
-#warnings("-unused_value")
 fn MacroContext::expand_macro_as_text(
   self : MacroContext,
   name : String,
 ) -> String? raise ParseFailure {
-  self
-  .expand_macro(name)
-  .map(tokens => {
-    let builder = StringBuilder()
-    for token in tokens {
-      builder.write_string(token.text)
-    }
-    builder.to_string()
-  })
+  self.expand_macro(name).map(tokens_to_text)
 }
 
 ///|
 fn inferred_argument_count(expansion : String) -> Int32 {
-  let seen : FixedArray[Bool] = FixedArray::make(10, false)
-  for index = 0; index < expansion.length(); {
-    if expansion[index] != '#' || index + 1 >= expansion.length() {
-      continue index + 1
+  let seen = FixedArray::make(9, false)
+  for rest = expansion[:] {
+    // Consume the pair together so `##` cannot start another placeholder.
+    guard rest.split_once("#") is Some((_, [ch, .. tail])) else { break }
+    if placeholder_number(ch) is Some(number) {
+      seen[number - 1] = true
     }
-    if expansion[index + 1] == '#' {
-      continue index + 2
-    }
-    let digit = expansion[index + 1]
-    if digit >= '1' && digit <= '9' {
-      seen[digit.to_int() - ('0' : UInt16).to_int()] = true
-      continue index + 2
-    }
-    continue index + 1
+    continue tail
   }
-  for count = 0; count < 9; count = count + 1 {
-    if !seen[count + 1] {
-      break count
-    }
-  } nobreak {
-    9
-  }
+  seen.search(false).unwrap_or(9)
 }
 
 ///|

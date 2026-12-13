@@ -4,68 +4,8 @@ fn cd_cell(body : Array[ParseNode]) -> ParseNode {
 }
 
 ///|
-fn cd_arrow_character(node : ParseNode) -> String? {
-  match node {
-    MathOrd(text~, ..) | TextOrd(text~, ..) | Atom(text~, ..) => Some(text)
-    _ => None
-  }
-}
-
-///|
-fn cd_label_end(node : ParseNode, end : String) -> Bool {
-  match node {
-    MathOrd(text~, ..) | Atom(text~, ..) => text == end
-    _ => false
-  }
-}
-
-///|
-fn cd_empty_label() -> ParseNode {
-  OrdGroup(mode=Math, loc=None, body=[], semisimple=false)
-}
-
-///|
-fn cd_arrow(
-  arrow : String,
-  upper : ParseNode,
-  lower : ParseNode,
-) -> ParseNode raise ParseFailure {
-  match arrow {
-    ">" =>
-      XArrow(mode=Math, label="\\\\cdrightarrow", body=upper, below=Some(lower))
-    "<" =>
-      XArrow(mode=Math, label="\\\\cdleftarrow", body=upper, below=Some(lower))
-    "=" =>
-      XArrow(
-        mode=Math,
-        label="\\\\cdlongequal",
-        body=cd_empty_label(),
-        below=None,
-      )
-    "|" => DelimSizing(mode=Math, size=2, mclass=Mord, delim="\\Vert")
-    "." => TextOrd(mode=Math, loc=None, text=" ")
-    "A" | "V" => {
-      let direction = if arrow == "A" { "\\uparrow" } else { "\\downarrow" }
-      CdParent(
-        mode=Math,
-        fragment=OrdGroup(
-          mode=Math,
-          loc=None,
-          body=[
-            CdLabel(mode=Math, side="left", label=upper),
-            DelimSizing(mode=Math, size=2, mclass=Mord, delim=direction),
-            CdLabel(mode=Math, side="right", label=lower),
-          ],
-          semisimple=false,
-        ),
-      )
-    }
-    _ =>
-      raise InvalidArgument(
-        message="Expected one of \"<>AV=|.\" after @",
-        loc=None,
-      )
-  }
+fn invalid_cd_arrow() -> ParseFailure {
+  InvalidArgument(message="Expected one of \"<>AV=|.\" after @", loc=None)
 }
 
 ///|
@@ -73,30 +13,73 @@ fn cd_arrow(
 /// character (exclusive). Raises when the arrow character never appears or an
 /// `@` interrupts the label.
 fn scan_cd_label(
-  nodes : Array[ParseNode],
-  index : Int32,
+  nodes : ArrayView[ParseNode],
   arrow : String,
-) -> (Array[ParseNode], Int32) raise ParseFailure {
-  let label : Array[ParseNode] = []
-  let mut index = index
-  while index < nodes.length() {
-    let current = nodes[index]
-    if cd_label_end(current, arrow) {
-      return (label, index + 1)
+) -> (ParseNode, ArrayView[ParseNode]) raise ParseFailure {
+  for index, node in nodes {
+    match node {
+      MathOrd(text~, ..) | Atom(text~, ..) if text == arrow => {
+        let body = nodes[:index].to_owned()
+        let label = OrdGroup(mode=Math, loc=None, body~, semisimple=false)
+        return (label, nodes[index + 1:])
+      }
+      TextOrd(text="@", ..) => break
+      _ => ()
     }
-    if current is TextOrd(text="@", ..) {
-      raise InvalidArgument(
-        message="Missing a \{arrow} character to complete a CD arrow.",
-        loc=None,
-      )
-    }
-    label.push(current)
-    index = index + 1
   }
   raise InvalidArgument(
     message="Missing a \{arrow} character to complete a CD arrow.",
     loc=None,
   )
+}
+
+///|
+fn scan_cd_arrow(
+  nodes : ArrayView[ParseNode],
+) -> (ParseNode, ArrayView[ParseNode]) raise ParseFailure {
+  guard nodes is [node, .. rest] &&
+    node is (MathOrd(text~, ..) | TextOrd(text~, ..) | Atom(text~, ..)) else {
+    raise invalid_cd_arrow()
+  }
+  let horizontal = match text {
+    ">" | "<" => true
+    "A" | "V" => false
+    "=" => {
+      let arrow = XArrow(
+        mode=Math,
+        label="\\\\cdlongequal",
+        body=OrdGroup(mode=Math, loc=None, body=[], semisimple=false),
+        below=None,
+      )
+      return (arrow, rest)
+    }
+    "|" =>
+      return (DelimSizing(mode=Math, size=2, mclass=Mord, delim="\\Vert"), rest)
+    "." => return (TextOrd(mode=Math, loc=None, text=" "), rest)
+    _ => raise invalid_cd_arrow()
+  }
+  let (upper, rest) = scan_cd_label(rest, text)
+  let (lower, rest) = scan_cd_label(rest, text)
+  let arrow = if horizontal {
+    let label = if text == ">" { "\\\\cdrightarrow" } else { "\\\\cdleftarrow" }
+    XArrow(mode=Math, label~, body=upper, below=Some(lower))
+  } else {
+    let direction = if text == "A" { "\\uparrow" } else { "\\downarrow" }
+    CdParent(
+      mode=Math,
+      fragment=OrdGroup(
+        mode=Math,
+        loc=None,
+        body=[
+          CdLabel(mode=Math, side="left", label=upper),
+          DelimSizing(mode=Math, size=2, mclass=Mord, delim=direction),
+          CdLabel(mode=Math, side="right", label=lower),
+        ],
+        semisimple=false,
+      ),
+    )
+  }
+  (arrow, rest)
 }
 
 ///|
@@ -109,55 +92,20 @@ fn cd_row(
   even : Bool,
 ) -> Array[ParseNode] raise ParseFailure {
   let row : Array[ParseNode] = []
-  let cell : Array[ParseNode] = []
-  let mut index = 0
-  while index < nodes.length() {
-    let node = nodes[index]
-    if node is TextOrd(text="@", ..) {
-      row.push(cd_cell(cell.copy()))
-      cell.clear()
-      index = index + 1
-      guard nodes.get(index) is Some(character_node) else {
-        raise InvalidArgument(
-          message="Expected one of \"<>AV=|.\" after @",
-          loc=None,
-        )
+  for rest = nodes[:] {
+    let marker = rest.search_by(node => node is TextOrd(text="@", ..))
+    guard marker is Some(index) else {
+      if even {
+        row.push(cd_cell(rest.to_owned()))
       }
-      guard cd_arrow_character(character_node) is Some(arrow) else {
-        raise InvalidArgument(
-          message="Expected one of \"<>AV=|.\" after @",
-          loc=None,
-        )
-      }
-      index = index + 1
-      let labels : Array[ParseNode] = []
-      if arrow == ">" || arrow == "<" || arrow == "A" || arrow == "V" {
-        for _ in 0..<2 {
-          let (label_body, next_index) = scan_cd_label(nodes, index, arrow)
-          index = next_index
-          labels.push(
-            OrdGroup(mode=Math, loc=None, body=label_body, semisimple=false),
-          )
-        }
-      } else if arrow != "=" && arrow != "|" && arrow != "." {
-        raise InvalidArgument(
-          message="Expected one of \"<>AV=|.\" after @",
-          loc=None,
-        )
-      } else {
-        labels.push(cd_empty_label())
-        labels.push(cd_empty_label())
-      }
-      row.push(cd_cell([cd_arrow(arrow, labels[0], labels[1])]))
-    } else {
-      cell.push(node)
-      index = index + 1
+      break
     }
-  }
-  if even {
-    row.push(cd_cell(cell.copy()))
-  } else if !row.is_empty() {
-    let _ = row.remove(0)
+    if even || !row.is_empty() {
+      row.push(cd_cell(rest[:index].to_owned()))
+    }
+    let (arrow, rest) = scan_cd_arrow(rest[index + 1:])
+    row.push(cd_cell([arrow]))
+    continue rest
   }
   row
 }
@@ -177,8 +125,8 @@ pub fn Parser::parse_cd_environment(
     match self.peek().text {
       "&" | "\\\\" => self.consume()
       "\\end" => {
-        if parsed_rows.last() is Some([]) {
-          let _ = parsed_rows.pop()
+        if parsed_rows is [.., []] {
+          ignore(parsed_rows.pop())
         }
         break
       }
@@ -189,10 +137,7 @@ pub fn Parser::parse_cd_environment(
         )
     }
   }
-  let body : Array[Array[ParseNode]] = []
-  for index, row in parsed_rows {
-    body.push(cd_row(row, index % 2 == 0))
-  }
+  let body = parsed_rows.mapi((index, row) => cd_row(row, index % 2 == 0))
   // KaTeX parseCD always keeps the final structural empty row.
   body.push([])
   let count = body.get(0).map_or(0, row => row.length())
@@ -200,8 +145,6 @@ pub fn Parser::parse_cd_environment(
     count,
     AlignColumn(alignment="c", pre_gap=Some(0.25), post_gap=Some(0.25)),
   )
-  let row_gap_count = body.length() + 1
-  let hlines_before_row = Array::makei(row_gap_count, _ => [])
   Array(
     mode=Math,
     body~,
@@ -210,7 +153,7 @@ pub fn Parser::parse_cd_environment(
     columns=Some(columns),
     row_gaps=[None],
     hskip_before_and_after=false,
-    hlines_before_row~,
+    hlines_before_row=Array::makei(body.length() + 1, _ => []),
     column_separation_type=Some(CdSeparation),
     tags=None,
     auto_tags=None,

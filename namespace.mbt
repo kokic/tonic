@@ -45,10 +45,8 @@ fn[V] Namespace::end_group(self : Namespace[V]) -> Unit raise ParseFailure {
 
 ///|
 fn[V] Namespace::end_groups(self : Namespace[V]) -> Unit {
-  while !self.undo_stack.is_empty() {
-    if self.undo_stack.pop() is Some(changes) {
-      self.restore_group(changes)
-    }
+  while self.undo_stack.pop() is Some(changes) {
+    self.restore_group(changes)
   }
 }
 
@@ -59,14 +57,13 @@ fn[V] Namespace::has(self : Namespace[V], key : String) -> Bool {
 
 ///|
 fn[V] Namespace::get(self : Namespace[V], key : String) -> V? {
-  match self.current.get(key) {
-    Some(value) => Some(value)
-    None =>
-      match self.registered.get(key) {
-        Some(value) => Some(value)
-        None => self.builtins.get(key)
-      }
+  if self.current.get(key) is Some(value) {
+    return Some(value)
   }
+  if self.registered.get(key) is Some(value) {
+    return Some(value)
+  }
+  self.builtins.get(key)
 }
 
 ///|
@@ -75,7 +72,6 @@ fn[V] Namespace::get_current(self : Namespace[V], key : String) -> V? {
 }
 
 ///|
-#warnings("-unused_value")
 fn[V] Namespace::set(
   self : Namespace[V],
   key : String,

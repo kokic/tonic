@@ -149,60 +149,42 @@ fn Settings::use_strict_behavior(
 
 ///|
 fn encoded_colon_at(url : String, offset : Int32) -> Bool {
-  if url.to_lower()[offset:].has_prefix("&colon") {
+  let lower = url.to_lower()
+  if lower[offset:].has_prefix("&colon") {
     return true
   }
-  guard url[offset:].has_prefix("&#") else { false }
-  let mut index = offset + 2
-  if index < url.length() && (url[index] == 'x' || url[index] == 'X') {
-    index = index + 1
-    while index < url.length() && url[index] == '0' {
-      index = index + 1
-    }
-    url.to_lower()[index:].has_prefix("3a")
-  } else {
-    while index < url.length() && url[index] == '0' {
-      index = index + 1
-    }
-    url[index:].has_prefix("58")
+  guard url[offset:].strip_prefix("&#") is Some(entity) else { false }
+  match entity {
+    ['x' | 'X', .. hex] =>
+      lower[hex.trim_start(chars="0").start_offset():].has_prefix("3a")
+    decimal => decimal.trim_start(chars="0").has_prefix("58")
   }
 }
 
 ///|
 fn url_protocol(url : String) -> String? {
-  let mut index = 0
-  while index < url.length() && url[index] <= 0x20 {
-    index = index + 1
+  guard url.find_by(ch => ch > ' ') is Some(start) else {
+    return Some("_relative")
   }
-  let start = index
-  while index < url.length() {
-    let code = url[index]
-    if code == ':' {
-      guard index > start else { return None }
-      let scheme = url.unsafe_substring(start~, end=index)
-      guard (scheme[0] >= 'A' && scheme[0] <= 'Z') ||
-        (scheme[0] >= 'a' && scheme[0] <= 'z') else {
-        return None
-      }
-      for _, char in scheme {
-        guard (char >= 'A' && char <= 'Z') ||
-          (char >= 'a' && char <= 'z') ||
-          (char >= '0' && char <= '9') ||
-          char == '+' ||
-          char == '-' ||
-          char == '.' else {
+  for index in start..<url.length() {
+    match url[index] {
+      ':' => {
+        let scheme = url[start:index]
+        guard scheme is [first, .. rest] &&
+          first.is_ascii_alphabetic() &&
+          rest.all(ch => {
+            ch.is_ascii_alphabetic() ||
+            ch.is_ascii_digit() ||
+            ch is ('+' | '-' | '.')
+          }) else {
           return None
         }
+        return Some(scheme.to_lower().to_owned())
       }
-      return Some(scheme.to_lower())
+      '/' | '#' | '?' => return Some("_relative")
+      '&' if encoded_colon_at(url, index) => return None
+      _ => ()
     }
-    if code == '/' || code == '#' || code == '?' {
-      return Some("_relative")
-    }
-    if code == '&' && encoded_colon_at(url, index) {
-      return None
-    }
-    index = index + 1
   }
   Some("_relative")
 }
@@ -248,24 +230,10 @@ fn Settings::report_nonstrict(
   error_message : String,
   token : Token?,
 ) -> Unit raise ParseFailure {
-  match
-    strict_response(
-      self.strict,
-      error_code,
-      error_message,
-      token_location(token),
-    ) {
-    Ignore => ()
-    Warn => {
-      let warning = "LaTeX-incompatible input and strict mode is set to 'warn': \{error_message} [\{error_code}]"
-      if self.strict_warning_handler is Some(handler) {
-        handler(warning)
-      }
-    }
-    Error =>
-      raise InvalidArgument(
-        message="LaTeX-incompatible input and strict mode is set to 'error': \{error_message} [\{error_code}]",
-        loc=token_location(token),
-      )
+  if self.use_strict_behavior(error_code, error_message, token) {
+    raise InvalidArgument(
+      message="LaTeX-incompatible input and strict mode is set to 'error': \{error_message} [\{error_code}]",
+      loc=token_location(token),
+    )
   }
 }

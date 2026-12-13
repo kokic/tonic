@@ -18,87 +18,28 @@ fn wrap_genfrac_style(node : ParseNode, style : StyleLevel?) -> ParseNode {
 fn standard_genfrac_config(
   func_name : String,
 ) -> GenFracConfig raise ParseFailure {
+  let atop : GenFracConfig = {
+    continued: false,
+    has_bar_line: false,
+    left_delim: None,
+    right_delim: None,
+    style: None,
+  }
+  let frac = { ..atop, has_bar_line: true, }
+  let binom = { ..atop, left_delim: Some("("), right_delim: Some(")"), }
   match func_name {
-    "\\cfrac" =>
-      {
-        continued: true,
-        has_bar_line: true,
-        left_delim: None,
-        right_delim: None,
-        style: Some(DisplayStyle),
-      }
-    "\\dfrac" =>
-      {
-        continued: false,
-        has_bar_line: true,
-        left_delim: None,
-        right_delim: None,
-        style: Some(DisplayStyle),
-      }
-    "\\frac" =>
-      {
-        continued: false,
-        has_bar_line: true,
-        left_delim: None,
-        right_delim: None,
-        style: None,
-      }
-    "\\tfrac" =>
-      {
-        continued: false,
-        has_bar_line: true,
-        left_delim: None,
-        right_delim: None,
-        style: Some(TextStyle),
-      }
-    "\\dbinom" =>
-      {
-        continued: false,
-        has_bar_line: false,
-        left_delim: Some("("),
-        right_delim: Some(")"),
-        style: Some(DisplayStyle),
-      }
-    "\\binom" =>
-      {
-        continued: false,
-        has_bar_line: false,
-        left_delim: Some("("),
-        right_delim: Some(")"),
-        style: None,
-      }
-    "\\tbinom" =>
-      {
-        continued: false,
-        has_bar_line: false,
-        left_delim: Some("("),
-        right_delim: Some(")"),
-        style: Some(TextStyle),
-      }
-    "\\\\atopfrac" =>
-      {
-        continued: false,
-        has_bar_line: false,
-        left_delim: None,
-        right_delim: None,
-        style: None,
-      }
+    "\\frac" => frac
+    "\\cfrac" => { ..frac, continued: true, style: Some(DisplayStyle), }
+    "\\dfrac" => { ..frac, style: Some(DisplayStyle), }
+    "\\tfrac" => { ..frac, style: Some(TextStyle), }
+    "\\binom" => binom
+    "\\dbinom" => { ..binom, style: Some(DisplayStyle), }
+    "\\tbinom" => { ..binom, style: Some(TextStyle), }
+    "\\\\atopfrac" => atop
     "\\\\bracefrac" =>
-      {
-        continued: false,
-        has_bar_line: false,
-        left_delim: Some("\\{"),
-        right_delim: Some("\\}"),
-        style: None,
-      }
+      { ..atop, left_delim: Some("\\{"), right_delim: Some("\\}"), }
     "\\\\brackfrac" =>
-      {
-        continued: false,
-        has_bar_line: false,
-        left_delim: Some("["),
-        right_delim: Some("]"),
-        style: None,
-      }
+      { ..atop, left_delim: Some("["), right_delim: Some("]"), }
     _ =>
       raise InternalInvariant(
         message="Unrecognized standard genfrac command: \{func_name}",

@@ -48,33 +48,9 @@ fn render_nodes(nodes : Array[@katex.ParseNode], state : RenderState) -> String 
       items.push(render_node(nodes[i], state))
       continue i + 1
     }
-    join_math(fold_primes(merge_not(items)))
+    join_math(items)
   }
   render_range(0, nodes.length())
-}
-
-///|
-/// Keep literal prime glyphs together. Postfix primes on a base are handled
-/// by `script_marks` while the superscript nodes are still available.
-fn fold_primes(items : Array[String]) -> Array[String] {
-  let mut i = 0
-  while i < items.length() {
-    guard items[i] == "′" else {
-      i = i + 1
-      continue
-    }
-    let mut j = i
-    while j < items.length() && items[j] == "′" {
-      j = j + 1
-    }
-    let count = j - i
-    for k in (i + 1)..<j {
-      items[k] = ""
-    }
-    items[i] = "′".repeat(count)
-    i = j
-  }
-  items
 }
 
 ///|
@@ -82,17 +58,31 @@ fn fold_primes(items : Array[String]) -> Array[String] {
 /// (`f ( x )` reads better as `f(x)`, and Typst absorbs such spaces anyway).
 /// Spaces between letters stay (`a b`), since `ab` would parse as a single
 /// multi-letter variable; code-mode calls (`#h(...)`) keep their spaces.
-/// Empty items (cleared by `fold_primes`/`merge_not`) are skipped.
 fn join_math(items : Array[String]) -> String {
   let sb = StringBuilder()
   let mut prev = ""
-  for text in items {
-    guard text != "" else { continue }
-    if prev != "" && !no_space_between(prev, text) {
+  for i = 0; i < items.length(); {
+    let (text, count) = match items[i:] {
+      ["", ..] => continue i + 1
+      // `\not` contributes a combining long solidus through its MathML branch.
+      ["\u{0338}", next, ..] if next.length() == 1 && next != "\\" =>
+        ("cancel(\{next})", 2)
+      // Postfix primes on a base are handled separately by `script_marks`.
+      ["′", ..] => {
+        let mut end = i + 1
+        while end < items.length() && items[end] == "′" {
+          end = end + 1
+        }
+        ("′".repeat(end - i), end - i)
+      }
+      _ => (items[i], 1)
+    }
+    if !prev.is_empty() && !no_space_between(prev, text) {
       sb.write_string(" ")
     }
     sb.write_string(text)
     prev = text
+    continue i + count
   }
   sb.to_string()
 }
@@ -101,21 +91,7 @@ fn join_math(items : Array[String]) -> String {
 fn no_space_between(left : String, right : String) -> Bool {
   !left.has_prefix("#") &&
   !right.has_prefix("#") &&
-  (is_open_paren(left) || is_open_paren(right) || is_close_paren(right))
-}
-
-///|
-/// Spaces are dropped around bare bracket items in `(` content `)` positions:
-/// `f` + `(` + `x` + `)` -> `f(x)`. A close bracket followed by an operator
-/// (`)` + `+`) keeps the space, and a complete expression such as `norm(b)`
-/// is not a bracket item at all (`a norm(b) c`).
-fn is_open_paren(text : String) -> Bool {
-  text == "(" || text == "["
-}
-
-///|
-fn is_close_paren(text : String) -> Bool {
-  text == ")" || text == "]"
+  (left is ("(" | "[") || right is ("(" | "[" | ")" | "]"))
 }
 
 ///|
@@ -153,26 +129,6 @@ fn norm_pairs(nodes : Array[@katex.ParseNode]) -> Map[Int32, Int32] {
 }
 
 ///|
-/// The `\not` macro contributes a bare combining long solidus (U+0338) through
-/// its MathML branch. Mirroring the Unicode backend, the mark is folded into
-/// the following single symbol as `cancel(...)` so the slash overlays it.
-fn merge_not(items : Array[String]) -> Array[String] {
-  for i in 0..<(items.length() - 1) {
-    guard items[i] == "\u{0338}" else { continue }
-    let next = items[i + 1]
-    guard is_single_symbol(next) else { continue }
-    items[i] = "cancel(\{next})"
-    items[i + 1] = ""
-  }
-  items
-}
-
-///|
-fn is_single_symbol(text : String) -> Bool {
-  text.length() == 1 && !text.contains("\\")
-}
-
-///|
 fn render_node(node : @katex.ParseNode, state : RenderState) -> String {
   match node {
     Internal(..) | EnvironmentEnd(..) => ""
@@ -193,15 +149,12 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> String {
       render_genfrac(numer, denom, has_bar_line, left_delim, right_delim, state)
     Text(body~, font~, ..) => render_text(body, font)
     Font(font~, body~, ..) => render_font(font, body, state)
-    MClass(body~, ..) => render_nodes(body, state)
     Op(content~, ..) => render_op(content, state)
     OperatorName(body~, limits~, ..) => render_operatorname(body, limits, state)
     Overline(body~, ..) => math_fn("overline", render_node(body, state))
     Underline(body~, ..) => math_fn("underline", render_node(body, state))
-    Smash(body~, ..) => render_node(body, state)
+    Smash(body~, ..) | VCenter(body~, ..) => render_node(body, state)
     Phantom(..) | VPhantom(..) => "#box(height: 0.5em)"
-    Pmb(body~, ..) => render_nodes(body, state)
-    VCenter(body~, ..) => render_node(body, state)
     Rule(width~, height~, ..) =>
       "#rect(width: \{render_measurement(width)}, height: \{render_measurement(height)})"
     RaiseBox(dy~, body~, ..) =>
@@ -209,7 +162,6 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> String {
     // Preserve the body while explicitly marking unsupported mirroring.
     ReflectBox(body~, ..) =>
       "\{unsupported_comment("\\reflectbox/\\mathreflectbox mirroring")}\{render_node(body, state)}"
-    HBox(body~, ..) => render_nodes(body, state)
     Lap(..) => unsupported_comment("\\llap/\\rlap/\\clap")
     MathChoice(display~, text~, script~, scriptscript~, ..) =>
       render_nodes(
@@ -239,12 +191,16 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> String {
       "#link(\"\{escape_string(href)}\")[$\{render_nodes(body, state)}$]"
     IncludeGraphics(width~, height~, src~, ..) =>
       "#image(\"\{escape_string(src)}\", width: \{render_measurement(width)}, height: \{render_measurement(height)})"
-    // Equation numbering belongs to the enclosing equation, not this fragment.
-    Tag(body~, ..) => render_nodes(body, state)
     Array(..) => render_array(node, state)
     CdLabel(..) | CdParent(..) | Cr(..) => unsupported_comment("cd environment")
-    HtmlMathML(mathml~, ..) => render_nodes(mathml, state)
-    OrdGroup(body~, ..) | Html(body~, ..) => render_nodes(body, state)
+    // Equation numbering belongs to the enclosing equation, not this fragment.
+    Tag(body~, ..)
+    | HtmlMathML(mathml=body, ..)
+    | OrdGroup(body~, ..)
+    | Html(body~, ..)
+    | HBox(body~, ..)
+    | MClass(body~, ..)
+    | Pmb(body~, ..) => render_nodes(body, state)
     SupSub(base~, sup~, sub~, ..) => render_sup_sub(base, sup, sub, state)
     Accent(label~, base~, ..) => render_accent(label, base, state)
     Verb(body~, ..) => "#raw(\"\{escape_string(body)}\")"
@@ -303,7 +259,7 @@ fn quote_string(text : String) -> String {
 /// `ex` unit is not lexable (`0.1ex` reads as the float `0.1e`). `ex` is
 /// converted to `em` with the standard x-height ratio of 0.5.
 fn render_measurement(measurement : @katex.Measurement) -> String {
-  guard @backend.em_value(measurement) is Some(em) && measurement.unit == "ex" else {
+  guard measurement.unit == "ex" && @backend.em_value(measurement) is Some(em) else {
     return "\{measurement.number}\{measurement.unit}"
   }
   em_string(em)
@@ -317,55 +273,55 @@ fn em_string(em : Double) -> String {
 }
 
 ///|
-/// Pass an already-rendered sequence as a single content argument without
-/// introducing visible delimiters or a nested equation element.
-fn wrap_arg(content : String) -> String {
-  if contains_top_level_separator(content) {
-    "#($\{content}$.body)"
-  } else {
-    content
-  }
+/// A script base can also become the first argument of `attach`. Only
+/// unescaped separators outside strings and bracket groups affect binding.
+priv struct Operand {
+  text : String
+  group_arg : Bool
+  group_script : Bool
+  group_frac : Bool
 }
 
 ///|
-fn contains_top_level_separator(text : String) -> Bool {
-  contains_top_level_char(text, is_arg_separator)
-}
-
-///|
-fn is_arg_separator(c : Char) -> Bool {
-  c == ',' || c == ';' || c == ':'
-}
-
-///|
-/// Scans `text` for a character satisfying `is_separator` outside of bracket
-/// groups and quoted strings. Shared by the wrappers that decide whether an
-/// argument needs visible grouping parentheses in Typst.
-fn contains_top_level_char(
-  text : String,
-  is_separator : (Char) -> Bool,
-) -> Bool {
+fn Operand::Operand(text : String) -> Operand {
   let mut depth = 0
   let mut in_string = false
   let mut escaped = false
+  let mut group_arg = false
+  let mut group_script = false
+  let mut group_frac = false
   for c in text {
-    if escaped {
-      escaped = false
-    } else if c == '\\' {
-      escaped = true
-    } else if c == '"' {
-      in_string = !in_string
-    } else if !in_string {
-      if c == '(' || c == '[' || c == '{' {
-        depth = depth + 1
-      } else if c == ')' || c == ']' || c == '}' {
-        depth = depth - 1
-      } else if depth == 0 && is_separator(c) {
-        return true
+    match c {
+      _ if escaped => escaped = false
+      '\\' => escaped = true
+      '"' => in_string = !in_string
+      _ if in_string => ()
+      '(' | '[' | '{' => depth = depth + 1
+      ')' | ']' | '}' => depth = depth - 1
+      _ if depth != 0 => ()
+      ',' | ';' | ':' => group_arg = true
+      '^' | '_' => group_script = true
+      '+' | '-' => group_frac = true
+      ' ' | '=' => {
+        group_script = true
+        group_frac = true
       }
+      _ => ()
     }
   }
-  false
+  { text, group_arg, group_script: group_script || group_arg, group_frac, }
+}
+
+///|
+/// Pass a sequence as one argument without visible delimiters or a nested equation.
+fn Operand::as_arg(self : Operand) -> String {
+  guard self.group_arg else { self.text }
+  "#($\{self.text}$.body)"
+}
+
+///|
+fn wrap_arg(content : String) -> String {
+  Operand(content).as_arg()
 }
 
 ///|

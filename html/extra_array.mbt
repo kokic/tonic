@@ -86,7 +86,7 @@ fn extra_array(
   let offset = total_height / 2.0 + options.metric("axisHeight")
   let descriptions = columns.unwrap_or([])
   let output_columns : Array[HtmlNode] = []
-  let tag_spans : Array[VListChild] = []
+  let tag_spans : Array[VListElement] = []
   let has_tags = tags.map_or(false, tags => tags.any(tag => tag is Some(_))) ||
     auto_tags.map_or(false, tags => tags.any(tag => tag))
   if has_tags {
@@ -148,7 +148,7 @@ fn extra_array(
       if (column_index > 0 || hskip) && pre_gap != 0.0 {
         output_columns.push(extra_array_gap(pre_gap))
       }
-      let cells : Array[VListChild] = []
+      let cells : Array[VListElement] = []
       for row in rows {
         if row.cells.get(column_index) is Some(cell) {
           cell.height = row.height
@@ -156,7 +156,7 @@ fn extra_array(
           cells.push(vlist_elem(cell, shift=row.position - offset))
         }
       }
-      let column = make_vlist("individualShift", 0.0, cells, options)
+      let column = make_vlist(IndividualShift(cells))
       output_columns.push(make_span(["col-align-" + alignment], [column]))
       if (column_index < column_count - 1 || hskip) && post_gap != 0.0 {
         output_columns.push(extra_array_gap(post_gap))
@@ -173,19 +173,19 @@ fn extra_array(
       options,
       thickness=rule_thickness,
     )
-    let elements : Array[VListChild] = [vlist_elem(table, shift=0.0)]
+    let elements = [vlist_elem(table)]
     for index = horizontal_lines.length() - 1; index >= 0; index = index - 1 {
       let (position, dashed) = horizontal_lines[index]
       elements.push(
         vlist_elem(if dashed { dashes } else { line }, shift=position - offset),
       )
     }
-    table = make_vlist("individualShift", 0.0, elements, options)
+    table = make_vlist(IndividualShift(elements))
   }
   if tag_spans.is_empty() {
     make_span(["mord"], [table], options~)
   } else {
-    let tags = make_vlist("individualShift", 0.0, tag_spans, options)
+    let tags = make_vlist(IndividualShift(tag_spans))
     make_fragment([table, make_span(["katex-tag"], [tags], options~)])
   }
 }

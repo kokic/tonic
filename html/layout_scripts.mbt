@@ -163,44 +163,32 @@ fn layout_side_scripts(
             sub_shift = sub_shift - psi
           }
         }
-        make_vlist(
-          "individualShift",
-          0.0,
-          [
-            vlist_elem(
-              lower,
-              shift=sub_shift,
-              margin_left?=left,
-              margin_right=right,
-            ),
-            vlist_elem(upper, shift=-sup_shift, margin_right=right),
-          ],
-          options,
-        )
+        IndividualShift([
+          vlist_elem(
+            lower,
+            shift=sub_shift,
+            margin_left?=left,
+            margin_right=right,
+          ),
+          vlist_elem(upper, shift=-sup_shift, margin_right=right),
+        ])
       }
       (None, Some(lower)) => {
         sub_shift = sub_shift
           .max(options.metric("sub1"))
           .max(lower.height - 0.8 * x_height)
-        make_vlist(
-          "shift",
+        Shift(
           sub_shift,
-          [vlist_elem(lower, margin_left?=left, margin_right=right)],
-          options,
+          vlist_elem(lower, margin_left?=left, margin_right=right),
         )
       }
       (Some(upper), None) => {
         sup_shift = sup_shift.max(min_sup).max(upper.depth + 0.25 * x_height)
-        make_vlist(
-          "shift",
-          -sup_shift,
-          [vlist_elem(upper, margin_right=right)],
-          options,
-        )
+        Shift(-sup_shift, vlist_elem(upper, margin_right=right))
       }
       (None, None) => return base
     }
-    make_span(["msupsub"], [scripts])
+    make_span(["msupsub"], [make_vlist(scripts)])
   }
   let result = make_span(
     [layout_atom_type(base_node)],
@@ -250,13 +238,10 @@ fn layout_op(
           (if large { "2" } else { "1" })
         let oval = static_svg(oval_name, options)
         let wrapped = make_vlist(
-          "individualShift",
-          0.0,
-          [
-            vlist_elem(symbol, shift=0.0),
+          IndividualShift([
+            vlist_elem(symbol),
             vlist_elem(oval, shift=if large { 0.08 } else { 0.0 }),
-          ],
-          options,
+          ]),
         )
         wrapped.classes = ["mop", ..wrapped.classes]
         wrapped.italic = symbol.italic
@@ -382,53 +367,26 @@ fn layout_limits(
     )
   })
   let spacing = options.metric("bigOpSpacing5")
+  let children : Array[VListChild] = []
+  if lower is Some((node, kern)) {
+    children.push(VKern(spacing))
+    children.push(VElem(vlist_elem(node, margin_left=make_em(-slant))))
+    children.push(VKern(kern))
+  }
+  children.push(VElem(vlist_elem(base)))
+  if upper is Some((node, kern)) {
+    children.push(VKern(kern))
+    children.push(VElem(vlist_elem(node, margin_left=make_em(slant))))
+    children.push(VKern(spacing))
+  }
   let group = match (upper, lower) {
-    (Some((upper, upper_kern)), Some((lower, lower_kern))) => {
-      let bottom = spacing +
-        lower.height +
-        lower.depth +
-        lower_kern +
-        base.depth +
-        base_shift
-      make_vlist(
-        "bottom",
-        bottom,
-        [
-          VKern(spacing),
-          vlist_elem(lower, margin_left=make_em(-slant)),
-          VKern(lower_kern),
-          vlist_elem(base),
-          VKern(upper_kern),
-          vlist_elem(upper, margin_left=make_em(slant)),
-          VKern(spacing),
-        ],
-        options,
+    (Some(_), Some((node, kern))) =>
+      Bottom(
+        spacing + node.height + node.depth + kern + base.depth + base_shift,
+        children,
       )
-    }
-    (None, Some((lower, kern))) =>
-      make_vlist(
-        "top",
-        base.height - base_shift,
-        [
-          VKern(spacing),
-          vlist_elem(lower, margin_left=make_em(-slant)),
-          VKern(kern),
-          vlist_elem(base),
-        ],
-        options,
-      )
-    (Some((upper, kern)), None) =>
-      make_vlist(
-        "bottom",
-        base.depth + base_shift,
-        [
-          vlist_elem(base),
-          VKern(kern),
-          vlist_elem(upper, margin_left=make_em(slant)),
-          VKern(spacing),
-        ],
-        options,
-      )
+    (None, Some(_)) => Top(base.height - base_shift, children)
+    (Some(_), None) => Bottom(base.depth + base_shift, children)
     (None, None) => return base
   }
   let parts : Array[HtmlNode] = []
@@ -437,6 +395,6 @@ fn layout_limits(
     spacer.set_style("marginRight", make_em(slant))
     parts.push(spacer)
   }
-  parts.push(group)
+  parts.push(make_vlist(group))
   make_span(["mop", "op-limits"], parts, options~)
 }

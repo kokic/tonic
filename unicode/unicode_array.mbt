@@ -12,17 +12,6 @@ fn render_row(row : Array[@katex.ParseNode], state : RenderState) -> String {
 }
 
 ///|
-fn render_array_block(
-  body : Array[Array[@katex.ParseNode]],
-  columns : Array[@katex.ArrayColumn]?,
-  hlines_before_row : Array[Array[Bool]],
-  separation : @katex.ColumnSeparationType?,
-  state : RenderState,
-) -> String {
-  cell_block(body, columns, hlines_before_row, separation, state).render()
-}
-
-///|
 fn render_leftright_block(
   left : String,
   right : String,
@@ -55,20 +44,18 @@ fn cell_block(
   separation : @katex.ColumnSeparationType?,
   state : RenderState,
 ) -> Block {
-  let cell_blocks = body.map(r => r.map(c => content_block(c, state)))
-  let n = cell_blocks.length()
-  let mut last = n - 1
-  while last >= 0 && cell_blocks[last].all(b => b.lines.length() == 0) {
-    last = last - 1
+  let rows = body.map(r => r.map(c => content_block(c, state)))
+  while rows is [.., row] && row.all(b => b.lines.is_empty()) {
+    ignore(rows.pop())
   }
-  guard last >= 0 else { return Block::empty() }
-  let rows = Array::makei(last + 1, i => cell_blocks[i])
   let widths = column_block_widths(rows)
   let ncols = widths.length()
   guard ncols > 0 else { return Block::empty() }
-  let aligns = column_alignments(columns, ncols, separation)
-  let vlines = separator_glyphs(columns, ncols, state.config.line_style)
+  let (aligns, vlines) = column_layout(
+    columns, ncols, separation, state.config.line_style,
+  )
   let (line_width, vbar_pos) = row_geometry(widths, vlines, separation)
+  let last = rows.length() - 1
   let hline_kind = hline_band_kinds(hlines_before_row, last)
   let lines = render_array_lines(
     rows.map(row => row_block(row, widths, aligns, vlines, separation)),
@@ -109,34 +96,35 @@ fn column_block_widths(rows : Array[Array[Block]]) -> Array[Int32] {
 }
 
 ///|
-/// The horizontal alignment of every column. Only alignment environments
-/// (`aligned`/`alignat`/`gather`) honor the declared alignment; other arrays
-/// keep their cells left-aligned to preserve the existing plain-text look.
-fn column_alignments(
+/// Only alignments advance the column; separators belong to the boundary
+/// before the next column, including the trailing boundary at `ncols`.
+fn column_layout(
   columns : Array[@katex.ArrayColumn]?,
   ncols : Int32,
   separation : @katex.ColumnSeparationType?,
-) -> Array[String] {
-  let parsed : Array[String] = Array::make(ncols, "l")
-  guard columns is Some(cols) else { return parsed }
+  style : LineStyle,
+) -> (Array[String], Array[String?]) {
+  let aligns = Array::make(ncols, "l")
+  let vlines : Array[String?] = Array::make(ncols + 1, None)
+  guard columns is Some(cols) else { return (aligns, vlines) }
+  let aligned = separation is Some(
+    AlignSeparation | AlignAtSeparation | GatherSeparation,
+  )
   let mut col = 0
   for spec in cols {
     match spec {
-      @katex.ArrayColumn::AlignColumn(alignment~, ..) => {
-        if col < ncols {
-          parsed[col] = alignment
+      AlignColumn(alignment~, ..) => {
+        guard col < ncols else { break }
+        if aligned {
+          aligns[col] = alignment
         }
         col = col + 1
       }
-      @katex.ArrayColumn::SeparatorColumn(..) => ()
+      SeparatorColumn(separator~) =>
+        vlines[col] = Some(array_vbar(style, separator == ":"))
     }
   }
-  match separation {
-    Some(@katex.ColumnSeparationType::AlignSeparation)
-    | Some(@katex.ColumnSeparationType::AlignAtSeparation)
-    | Some(@katex.ColumnSeparationType::GatherSeparation) => parsed
-    _ => Array::make(ncols, "l")
-  }
+  (aligns, vlines)
 }
 
 ///|
@@ -385,29 +373,6 @@ fn row_geometry(
     }
   }
   (cursor, vbar_pos)
-}
-
-///|
-/// Extracts one vertical-separator glyph per boundary (before, between, and
-/// after every column) from the array column spec.
-fn separator_glyphs(
-  columns : Array[@katex.ArrayColumn]?,
-  ncols : Int32,
-  style : LineStyle,
-) -> Array[String?] {
-  let result : Array[String?] = Array::make(ncols + 1, None)
-  guard columns is Some(cols) else { return result }
-  let mut boundary = 0
-  for col in cols {
-    match col {
-      @katex.ArrayColumn::AlignColumn(..) => boundary = boundary + 1
-      @katex.ArrayColumn::SeparatorColumn(separator~) =>
-        if boundary <= ncols {
-          result[boundary] = Some(array_vbar(style, separator == ":"))
-        }
-    }
-  }
-  result
 }
 
 ///|

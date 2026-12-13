@@ -10,12 +10,6 @@ struct Parser {
 }
 
 ///|
-priv enum AtomResult {
-  EmitAtom(ParseNode)
-  SkipAtom
-}
-
-///|
 fn Parser::make(
   input : String,
   settings : Settings,
@@ -282,7 +276,7 @@ pub fn Parser::parse_left_right(
   let body = self.parse_expression()
   self.expect("\\right", consume=false)
   guard self.parse_function(None, None)
-    is Some(EmitAtom(LeftRightRight(delim=right, color~, ..))) else {
+    is Some(LeftRightRight(delim=right, color~, ..)) else {
     raise InternalInvariant(
       message="\\right did not produce a closing delimiter",
     )
@@ -309,17 +303,22 @@ pub fn Parser::parse_expression(
         break_on_infix,
         break_on_token_text,
       ) {
-      break self.finish_expression(body)
+      break
     }
-    match self.parse_atom(break_on_token_text) {
-      None => break self.finish_expression(body)
-      Some(SkipAtom) => continue
-      Some(EmitAtom(node)) => {
-        body.push(node)
-        continue
-      }
+    match self.parse_group(None, break_on_token_text) {
+      None => break
+      Some(Internal(..)) => continue
+      Some(node) if self.mode == Text => body.push(node)
+      Some(node) => body.push(self.parse_scripts(node))
     }
   }
+  self.handle_infix_nodes(
+    if self.mode == Text {
+      form_text_ligatures(body)
+    } else {
+      body
+    },
+  )
 }
 
 ///|
@@ -332,7 +331,7 @@ fn Parser::should_break_expression(
   break_on_infix : Bool,
   break_on_token_text : String?,
 ) -> Bool {
-  is_end_of_expression(text) ||
+  text is ("}" | "\\endgroup" | "\\end" | "\\right" | "&") ||
   (break_on_token_text is Some(stop) && text == stop) ||
   (
     break_on_infix &&
@@ -342,46 +341,10 @@ fn Parser::should_break_expression(
 }
 
 ///|
-fn Parser::finish_expression(
-  self : Parser,
-  body : Array[ParseNode],
-) -> Array[ParseNode] raise ParseFailure {
-  let normalized = if self.mode == Text {
-    form_text_ligatures(body)
-  } else {
-    body
-  }
-  self.handle_infix_nodes(normalized)
-}
-
-///|
-fn is_end_of_expression(text : String) -> Bool {
-  text == "}" ||
-  text == "\\endgroup" ||
-  text == "\\end" ||
-  text == "\\right" ||
-  text == "&"
-}
-
-///|
 pub fn Parser::consume_spaces(self : Parser) -> Unit raise ParseFailure {
   for ;; {
     guard self.peek().text == " " else { break }
     self.consume()
-  }
-}
-
-///|
-fn Parser::parse_atom(
-  self : Parser,
-  break_on_token_text : String?,
-) -> AtomResult? raise ParseFailure {
-  match self.parse_group("atom", break_on_token_text) {
-    None => None
-    Some(SkipAtom) => Some(SkipAtom)
-    Some(EmitAtom(Internal(..))) => Some(SkipAtom)
-    Some(EmitAtom(base)) if self.mode == Text => Some(EmitAtom(base))
-    Some(EmitAtom(base)) => Some(EmitAtom(self.parse_scripts(base)))
   }
 }
 
@@ -396,46 +359,29 @@ fn Parser::parse_scripts(
   for ;; {
     self.consume_spaces()
     let token = self.peek()
-    if token.text == "\\limits" || token.text == "\\nolimits" {
-      base = set_limits(base, token.text == "\\limits", token.loc)
-      self.consume()
-      continue
-    } else if token.text == "^" {
-      if sup is Some(_) {
-        raise DoubleSuperscript(loc=token.loc)
+    match token.text {
+      "\\limits" | "\\nolimits" => {
+        base = set_limits(base, token.text == "\\limits", token.loc)
+        self.consume()
       }
-      sup = Some(self.handle_sup_subscript("superscript"))
-      continue
-    } else if token.text == "_" {
-      if sub is Some(_) {
-        raise DoubleSubscript(loc=token.loc)
-      }
-      sub = Some(self.handle_sup_subscript("subscript"))
-      continue
-    } else if token.text == "'" {
-      if sup is Some(_) {
-        raise DoubleSuperscript(loc=token.loc)
-      }
-      sup = Some(self.parse_prime_run())
-      continue
-    } else {
-      match lookup_unicode_script(token.text) {
-        None => break make_supsub_or_base(self.mode, base, sup, sub)
-        Some(first_script) => {
-          let (is_subscript, script_tokens) = self.consume_unicode_script_run(
-            first_script,
-          )
-          let body = self.subparse(script_tokens)
-          let group = OrdGroup(mode=Math, loc=None, body~, semisimple=false)
-          if is_subscript {
-            sub = Some(group)
-          } else {
-            sup = Some(group)
-          }
-          continue
+      "^" | "'" if sup is Some(_) => raise DoubleSuperscript(loc=token.loc)
+      "_" if sub is Some(_) => raise DoubleSubscript(loc=token.loc)
+      "^" => sup = Some(self.handle_sup_subscript("superscript"))
+      "'" => sup = Some(self.parse_prime_run())
+      "_" => sub = Some(self.handle_sup_subscript("subscript"))
+      _ => {
+        guard lookup_unicode_script(token.text) is Some(first) else { break }
+        let group = self.parse_unicode_script_run(first)
+        match first.kind {
+          UnicodeSubscript => sub = Some(group)
+          UnicodeSuperscript => sup = Some(group)
         }
       }
     }
+  }
+  match (sup, sub) {
+    (None, None) => base
+    _ => SupSub(mode=self.mode, base=Some(base), sup~, sub~)
   }
 }
 
@@ -485,9 +431,7 @@ fn set_limits(
 fn Parser::parse_prime_run(self : Parser) -> ParseNode raise ParseFailure {
   let primes : Array[ParseNode] = []
   while self.peek().text == "'" {
-    let prime_token = self.peek()
-    primes.push(TextOrd(mode=self.mode, loc=prime_token.loc, text="\\prime"))
-    self.consume()
+    primes.push(TextOrd(mode=self.mode, loc=self.next().loc, text="\\prime"))
   }
   if self.peek().text == "^" {
     primes.push(self.handle_sup_subscript("superscript"))
@@ -496,37 +440,21 @@ fn Parser::parse_prime_run(self : Parser) -> ParseNode raise ParseFailure {
 }
 
 ///|
-fn Parser::consume_unicode_script_run(
+fn Parser::parse_unicode_script_run(
   self : Parser,
   first : UnicodeScript,
-) -> (Bool, Array[Token]) raise ParseFailure {
-  let is_subscript = first.kind is UnicodeSubscript
-  let tokens : Array[Token] = [Token::make(first.replacement)]
+) -> ParseNode raise ParseFailure {
+  let tokens = [Token::make(first.replacement)]
   self.consume()
   for ;; {
-    let next = self.peek()
-    match lookup_unicode_script(next.text) {
-      Some(script) if (script.kind is UnicodeSubscript) == is_subscript => {
-        tokens.push(Token::make(script.replacement))
-        self.consume()
-        continue
-      }
-      _ => break (is_subscript, tokens)
+    guard lookup_unicode_script(self.peek().text) is Some(script) &&
+      script.kind == first.kind else {
+      break
     }
+    tokens.push(Token::make(script.replacement))
+    self.consume()
   }
-}
-
-///|
-fn make_supsub_or_base(
-  mode : Mode,
-  base : ParseNode,
-  sup : ParseNode?,
-  sub : ParseNode?,
-) -> ParseNode {
-  match (sup, sub) {
-    (None, None) => base
-    _ => SupSub(mode~, base=Some(base), sup~, sub~)
-  }
+  OrdGroup(mode=Math, loc=None, body=self.subparse(tokens), semisimple=false)
 }
 
 ///|
@@ -534,13 +462,12 @@ fn Parser::handle_sup_subscript(
   self : Parser,
   name : String,
 ) -> ParseNode raise ParseFailure {
-  let token = self.peek()
-  self.consume()
+  let token = self.next()
   self.consume_spaces()
   for ;; {
-    match self.parse_group(name, None) {
-      Some(EmitAtom(Internal(..))) | Some(SkipAtom) => continue
-      Some(EmitAtom(group)) => break group
+    match self.parse_group(Some(name), None) {
+      Some(Internal(..)) => continue
+      Some(group) => break group
       None => raise ExpectedGroupAfter(symbol=token.text, loc=token.loc)
     }
   }
@@ -549,22 +476,19 @@ fn Parser::handle_sup_subscript(
 ///|
 fn Parser::parse_group(
   self : Parser,
-  name : String,
+  argument : String?,
   break_on_token_text : String?,
-) -> AtomResult? raise ParseFailure {
-  let first_token = self.peek()
-  let text = first_token.text
-  if text == "{" || text == "\\begingroup" {
-    Some(EmitAtom(self.parse_group_body(first_token, text)))
-  } else {
-    match self.parse_function(break_on_token_text, Some(name)) {
-      Some(result) => Some(result)
-      None =>
-        match self.parse_symbol() {
-          Some(node) => Some(EmitAtom(node))
-          None => self.handle_undefined_control(first_token)
-        }
-    }
+) -> ParseNode? raise ParseFailure {
+  let token = self.peek()
+  if token.text is ("{" | "\\begingroup") {
+    return Some(self.parse_group_body(token))
+  }
+  if self.parse_function(break_on_token_text, argument) is Some(result) {
+    return Some(result)
+  }
+  match self.parse_symbol(token) {
+    Some(node) => Some(node)
+    None => self.handle_undefined_control(token)
   }
 }
 
@@ -574,10 +498,10 @@ fn Parser::parse_group(
 fn Parser::parse_group_body(
   self : Parser,
   first_token : Token,
-  text : String,
 ) -> ParseNode raise ParseFailure {
   self.consume()
-  let group_end = if text == "{" { "}" } else { "\\endgroup" }
+  let semisimple = first_token.text == "\\begingroup"
+  let group_end = if semisimple { "\\endgroup" } else { "}" }
   self.gullet.begin_group()
   defer self.gullet.end_group()
   let body = self.parse_expression(break_on_token_text=group_end)
@@ -588,7 +512,7 @@ fn Parser::parse_group_body(
   } else {
     None
   }
-  OrdGroup(mode=self.mode, loc~, body~, semisimple=text == "\\begingroup")
+  OrdGroup(mode=self.mode, loc~, body~, semisimple~)
 }
 
 ///|
@@ -599,90 +523,56 @@ fn Parser::parse_group_body(
 fn Parser::handle_undefined_control(
   self : Parser,
   token : Token,
-) -> AtomResult? raise ParseFailure {
+) -> ParseNode? raise ParseFailure {
   let text = token.text
-  guard is_undefined_control_sequence(text) else { None }
+  guard text.has_prefix("\\") && !is_implicit_command(text) else { None }
   guard self.settings.throw_on_error else {
     self.consume()
-    Some(EmitAtom(format_unsupported_command(self.mode, self.settings, text)))
+    Some(format_unsupported_command(self.mode, self.settings, text))
   }
   raise UndefinedControlSequence(name=text, loc=token.loc)
-}
-
-///|
-fn is_undefined_control_sequence(text : String) -> Bool {
-  text.length() > 0 && text[0] == '\\' && !is_implicit_command(text)
 }
 
 ///|
 fn Parser::parse_function(
   self : Parser,
   break_on_token_text : String?,
-  name : String?,
-) -> AtomResult? raise ParseFailure {
+  argument : String?,
+) -> ParseNode? raise ParseFailure {
   let token = self.peek()
-  match self.function_registry.get(token.text) {
-    None => None
-    Some(func_data) => {
-      self.consume()
-      if name is Some(context_name) &&
-        context_name != "atom" &&
-        !func_data.allowed_in_argument {
-        raise FunctionNotAllowed(
-          func_name=token.text,
-          context=context_name,
-          loc=token.loc,
-        )
-      } else if self.mode == Text && !func_data.allowed_in_text {
-        raise FunctionNotAllowed(
-          func_name=token.text,
-          context="text mode",
-          loc=token.loc,
-        )
-      } else if self.mode == Math && !func_data.allowed_in_math {
-        raise FunctionNotAllowed(
-          func_name=token.text,
-          context="math mode",
-          loc=token.loc,
-        )
-      } else {
-        let (args, opt_args) = self.parse_arguments(token.text, func_data)
-        Some(
-          EmitAtom(
-            self.call_function(
-              token.text,
-              args,
-              opt_args,
-              Some(token),
-              break_on_token_text,
-            ),
-          ),
-        )
-      }
-    }
+  let func_name = token.text
+  guard self.function_registry.get(func_name) is Some(spec) else { None }
+  self.consume()
+  let forbidden = match (argument, self.mode) {
+    (Some(arg), _) if !spec.allowed_in_argument => Some(arg)
+    (_, Text) if !spec.allowed_in_text => Some("text mode")
+    (_, Math) if !spec.allowed_in_math => Some("math mode")
+    _ => None
   }
-}
-
-///|
-fn Parser::call_function(
-  self : Parser,
-  func_name : String,
-  args : Array[ParseNode],
-  opt_args : Array[ParseNode?],
-  token : Token?,
-  break_on_token_text : String?,
-) -> ParseNode raise ParseFailure {
+  if forbidden is Some(context) {
+    raise FunctionNotAllowed(func_name~, context~, loc=token.loc)
+  }
+  let (args, opt_args) = self.parse_arguments(func_name, spec)
   let context : FunctionContext = {
     parser: self,
     func_name,
-    token,
+    token: Some(token),
     break_on_token_text,
   }
-  guard self.function_registry.get(func_name)
-    is Some({ handler: Some(handler), .. }) else {
-    raise MissingFunctionHandler(func_name~, loc=None)
+  Some(context.call(spec.handler, args, opt_args))
+}
+
+///|
+fn FunctionContext::call(
+  self : FunctionContext,
+  handler : FunctionHandler?,
+  args : Array[ParseNode],
+  opt_args : Array[ParseNode?],
+) -> ParseNode raise ParseFailure {
+  guard handler is Some(handler) else {
+    raise MissingFunctionHandler(func_name=self.func_name, loc=None)
   }
-  handler(context, args, opt_args)
+  handler(self, args, opt_args)
 }
 
 ///|
@@ -707,9 +597,8 @@ pub fn Parser::parse_environment(
   let result = (spec.handler)(context, args, opt_args)
   self.expect("\\end", consume=false)
   match self.parse_function(None, None) {
-    Some(EmitAtom(EnvironmentEnd(name=end_name, ..))) if end_name == name =>
-      result
-    Some(EmitAtom(EnvironmentEnd(name=end_name, ..))) =>
+    Some(EnvironmentEnd(name=end_name, ..)) if end_name == name => result
+    Some(EnvironmentEnd(name=end_name, ..)) =>
       raise InvalidArgument(
         message="Mismatch: \\begin{\{name}} matched by \\end{\{end_name}}",
         loc=None,
@@ -727,7 +616,7 @@ pub fn Parser::parse_matrix_alignment(
   self.consume()
   self.consume_spaces()
   let token = self.peek()
-  guard token.text == "l" || token.text == "c" || token.text == "r" else {
+  guard token.text is ("l" | "c" | "r") else {
     raise InvalidArgument(message="Expected l or c or r", loc=token.loc)
   }
   self.consume()
@@ -742,7 +631,7 @@ pub fn Parser::parse_prefixed_function(
   name : String,
 ) -> ParseNode raise ParseFailure {
   self.push_raw(Token::make(name))
-  guard self.parse_function(None, None) is Some(EmitAtom(node)) else {
+  guard self.parse_function(None, None) is Some(node) else {
     raise InternalInvariant(message="Expected function after macro prefix")
   }
   node
@@ -752,25 +641,19 @@ pub fn Parser::parse_prefixed_function(
 /// Parses a single token into a symbol node: structural tokens (`^`, `_`,
 /// braces, `&`, EOF) are not symbols, verb tokens are parsed as `Verb` nodes,
 /// and everything else goes through `parse_symbol_text`.
-fn Parser::parse_symbol(self : Parser) -> ParseNode? raise ParseFailure {
-  let token = self.peek()
-  let original_text = token.text
-  if original_text == "EOF" ||
-    original_text == "^" ||
-    original_text == "_" ||
-    original_text == "{" ||
-    original_text == "}" ||
-    original_text == "&" {
-    None
-  } else if is_verb_token(original_text) {
-    self.consume()
-    Some(parse_verb_token(original_text))
-  } else {
-    self.parse_symbol_text(
-      token,
-      original_text,
-      normalize_unicode_symbol(self.mode, original_text),
-    )
+fn Parser::parse_symbol(
+  self : Parser,
+  token : Token,
+) -> ParseNode? raise ParseFailure {
+  match token.text {
+    "EOF" | "^" | "_" | "{" | "}" | "&" => None
+    text if text.length() > 5 &&
+      text.has_prefix("\\verb") &&
+      !is_ascii_alphabetic(text[5]) => {
+      self.consume()
+      Some(parse_verb_token(text))
+    }
+    _ => self.parse_symbol_text(token)
   }
 }
 
@@ -782,10 +665,9 @@ fn Parser::parse_symbol(self : Parser) -> ParseNode? raise ParseFailure {
 fn Parser::parse_symbol_text(
   self : Parser,
   token : Token,
-  original_text : String,
-  normalized : String,
 ) -> ParseNode? raise ParseFailure {
-  // KaTeX Parser.ts: accented Unicode text decomposition in math mode
+  let original_text = token.text
+  let normalized = normalize_unicode_symbol(self.mode, original_text)
   if self.mode == Math && normalized != original_text {
     self.settings.report_nonstrict(
       "unicodeTextInMathMode",
@@ -796,8 +678,7 @@ fn Parser::parse_symbol_text(
   let (text, marks) = split_combining_marks(normalized)
   match lookup_symbol(self.mode, text) {
     Some(spec) => {
-      // KaTeX Parser.ts: Latin-1 fallback letters (Ð Þ þ) in math mode
-      if self.mode == Math && is_extra_latin(text) {
+      if self.mode == Math && text is ['Ð' | 'Þ' | 'þ', ..] {
         self.settings.report_nonstrict(
           "unicodeTextInMathMode",
           "Latin-1/Unicode text character \"\{text[0]}\" used in math mode",
@@ -812,7 +693,7 @@ fn Parser::parse_symbol_text(
           Some(apply_unicode_accents(self.mode, token.loc, base, accents))
       }
     }
-    None if is_non_ascii(text) => {
+    None if !text.is_empty() && text[0] >= 0x80 => {
       // KaTeX Parser.ts: unrecognized Unicode characters
       if !supported_codepoint(text[0].to_int()) {
         self.settings.report_nonstrict(
@@ -842,62 +723,33 @@ fn split_combining_marks(normalized : String) -> (String, String?) {
   match trailing_combining_mark_start(normalized) {
     None => (normalized, None)
     Some(start) => {
-      let base = normalized.unsafe_substring(start=0, end=start)
-      let base = if base == "i" {
-        "ı"
-      } else if base == "j" {
-        "ȷ"
-      } else {
-        base
+      let base = match normalized[:start] {
+        "i" => "ı"
+        "j" => "ȷ"
+        base => base.to_owned()
       }
-      (base, Some(normalized.unsafe_substring(start~, end=normalized.length())))
+      (base, Some(normalized[start:].to_owned()))
     }
   }
 }
 
 ///|
-fn is_non_ascii(text : String) -> Bool {
-  text.length() > 0 && text[0] >= 0x80
-}
-
-///|
-fn is_verb_token(text : String) -> Bool {
-  text.length() > 5 &&
-  text.has_prefix("\\verb") &&
-  !is_ascii_alphabetic(text[5])
-}
-
-///|
 fn parse_verb_token(text : String) -> ParseNode raise ParseFailure {
-  let raw_argument = text.unsafe_substring(start=5, end=text.length())
-  let star = raw_argument.length() > 0 && raw_argument[0] == '*'
-  let argument = if star {
-    raw_argument.unsafe_substring(start=1, end=raw_argument.length())
-  } else {
-    raw_argument
-  }
-  if argument.length() < 2 || argument[0] != argument[argument.length() - 1] {
+  let star = text[5] == '*'
+  let start = if star { 6 } else { 5 }
+  let end = text.length() - 1
+  guard start < end && text[start] == text[end] else {
     raise InternalInvariant(
       message="\\verb assertion failed -- please report what input caused this bug",
     )
-  } else {
-    Verb(
-      mode=Text,
-      loc=None,
-      body=argument.unsafe_substring(start=1, end=argument.length() - 1),
-      star~,
-    )
   }
-}
-
-///|
-/// True when the text is one of the Latin-1 letters KaTeX registers as
-/// fallback symbols (Ð Þ þ, symbols.ts extraLatin).
-fn is_extra_latin(text : String) -> Bool {
-  match text.length() {
-    0 => false
-    _ => text[0] == 'Ð' || text[0] == 'Þ' || text[0] == 'þ'
-  }
+  // As in the lexer, delimiters are UTF-16 code units, not Unicode scalars.
+  Verb(
+    mode=Text,
+    loc=None,
+    body=text.unsafe_substring(start=start + 1, end~),
+    star~,
+  )
 }
 
 ///|
@@ -953,8 +805,8 @@ fn format_unsupported_command(
   settings : Settings,
   text : String,
 ) -> ParseNode {
-  let body = text
-    .to_array()
-    .map(ch => TextOrd(mode=Text, loc=None, text=String::from_array([ch])))
+  let body = [
+    for ch in text => TextOrd(mode=Text, loc=None, text=ch.to_string())
+  ]
   Color(mode~, color=settings.error_color, body~)
 }

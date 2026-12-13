@@ -56,13 +56,10 @@ fn set_pair(
   key : String,
   value : String,
 ) -> Unit {
-  for i = 0; i < entries.length(); i = i + 1 {
-    if entries[i].0 == key {
-      entries[i] = (key, value)
-      return
-    }
+  match entries.search_by(pair => pair.0 == key) {
+    Some(i) => entries[i] = (key, value)
+    None => entries.push((key, value))
   }
-  entries.push((key, value))
 }
 
 ///|
@@ -86,7 +83,7 @@ fn HtmlNode::has_class(self : HtmlNode, value : String) -> Bool {
 
 ///|
 fn HtmlNode::is_transparent(self : HtmlNode) -> Bool {
-  self.kind == "fragment" || self.kind == "a" || self.html_attributes is Some(_)
+  self.kind is ("fragment" | "a") || self.html_attributes is Some(_)
 }
 
 ///|
@@ -105,11 +102,8 @@ fn HtmlNode::single_atom(self : HtmlNode) -> HtmlNode? {
     atom = Some(node)
     true
   }
-  if visit(self) {
-    atom
-  } else {
-    None
-  }
+  guard visit(self) else { None }
+  atom
 }
 
 ///|
@@ -132,12 +126,10 @@ fn html_escape(text : String) -> String {
 fn css_name(name : String) -> String {
   let out = StringBuilder()
   for ch in name {
-    if ch >= 'A' && ch <= 'Z' {
+    if ch.is_ascii_uppercase() {
       out.write_char('-')
-      out.write_string(String::from_array([ch]).to_lower())
-    } else {
-      out.write_char(ch)
     }
+    out.write_char(ch.to_ascii_lowercase())
   }
   out.to_string()
 }
@@ -160,120 +152,115 @@ fn class_string(classes : Array[String]) -> String {
 fn invalid_attribute_name(name : String) -> Bool {
   name.any(ch => {
     ch <= '\u{0020}' ||
-    ch == '"' ||
-    ch == '\'' ||
-    ch == '>' ||
-    ch == '/' ||
-    ch == '=' ||
-    ch == '\u{00a0}' ||
-    ch == '\u{1680}' ||
+    ch is ('"' | '\'' | '>' | '/' | '=' | '\u{00a0}' | '\u{1680}') ||
     (ch >= '\u{2000}' && ch <= '\u{200a}') ||
-    ch == '\u{2028}' ||
-    ch == '\u{2029}' ||
-    ch == '\u{202f}' ||
-    ch == '\u{205f}' ||
-    ch == '\u{3000}' ||
-    ch == '\u{feff}'
+    ch
+    is ('\u{2028}'
+    | '\u{2029}'
+    | '\u{202f}'
+    | '\u{205f}'
+    | '\u{3000}'
+    | '\u{feff}')
   })
 }
 
 ///|
 fn HtmlNode::to_markup(self : HtmlNode) -> String {
   let out = StringBuilder()
+  self.write_markup(out)
+  out.to_string()
+}
+
+///|
+fn HtmlNode::write_markup(self : HtmlNode, out : StringBuilder) -> Unit {
+  fn attribute(key : String, value : String) -> Unit {
+    out.write_string(" \{key}=\"\{html_escape(value)}\"")
+  }
   if self.kind == "fragment" {
     for child in self.children {
-      out.write_string(child.to_markup())
+      child.write_markup(out)
     }
-    return out.to_string()
+    return
   }
   if self.kind == "path" {
-    return "<path d=\"" + html_escape(self.text) + "\"/>"
+    out.write_string("<path d=\"\{html_escape(self.text)}\"/>")
+    return
   }
+  let styles = css_string(self.style)
   if self.kind == "img" {
     let mut src = ""
     let mut alt = ""
     for (key, value) in self.attributes {
       if key == "src" {
         src = value
-      }
-      if key == "alt" {
+      } else if key == "alt" {
         alt = value
       }
     }
-    out.write_string(
-      "<img src=\"" + html_escape(src) + "\" alt=\"" + html_escape(alt) + "\"",
-    )
-    let styles = css_string(self.style)
+    out.write_string("<img")
+    attribute("src", src)
+    attribute("alt", alt)
     if styles != "" {
-      out.write_string(" style=\"" + html_escape(styles) + "\"")
+      attribute("style", styles)
     }
     out.write_string("'/>")
-    return out.to_string()
+    return
   }
-  if self.kind == "symbol" {
-    let styles = (if self.italic > 0.0 {
-        "margin-right:" + make_em(self.italic) + ";"
-      } else {
-        ""
-      }) +
-      css_string(self.style)
-    if self.classes.is_empty() && styles == "" {
-      return html_escape(self.text)
-    }
-    out.write_string("<span")
-    if !self.classes.is_empty() {
-      out.write_string(
-        " class=\"" + html_escape(class_string(self.classes)) + "\"",
-      )
-    }
-    if styles != "" {
-      out.write_string(" style=\"" + html_escape(styles) + "\"")
-    }
-    out.write_string(">" + html_escape(self.text) + "</span>")
-    return out.to_string()
+  let symbol = self.kind == "symbol"
+  let styles = if symbol && self.italic > 0.0 {
+    "margin-right:\{make_em(self.italic)};\{styles}"
+  } else {
+    styles
   }
-  out.write_string("<" + self.kind)
-  if self.kind == "svg" {
+  if symbol && self.classes.is_empty() && styles == "" {
+    out.write_string(html_escape(self.text))
+    return
+  }
+  let kind = if symbol { "span" } else { self.kind }
+  out.write_string("<\{kind}")
+  if kind == "svg" {
     out.write_string(" xmlns=\"http://www.w3.org/2000/svg\"")
   }
   // Keep user classes out of the atom and sizing classes used by layout.
-  let classes = match self.html_attributes {
+  let attributes = if symbol { None } else { self.html_attributes }
+  let classes = match attributes {
     Some(attrs) =>
       ["enclosing", attrs.get("class").unwrap_or(""), ..self.classes]
     None => self.classes
   }
   if !classes.is_empty() {
-    out.write_string(" class=\"" + html_escape(class_string(classes)) + "\"")
+    attribute("class", class_string(classes))
   }
-  let styles = css_string(self.style)
-  let custom = self.html_attributes.bind(attrs => attrs.get("style"))
+  let custom = attributes.bind(attrs => attrs.get("style"))
   if styles != "" || custom is Some(_) {
-    let css = styles + custom.unwrap_or("")
-    out.write_string(" style=\"" + html_escape(css) + "\"")
+    attribute("style", styles + custom.unwrap_or(""))
   }
-  if self.html_attributes is Some(attrs) {
+  if symbol {
+    out.write_string(">\{html_escape(self.text)}</span>")
+    return
+  }
+  if attributes is Some(attrs) {
     for key, value in attrs {
-      if key != "class" && key != "style" {
-        out.write_string(" " + key + "=\"" + html_escape(value) + "\"")
+      if !(key is ("class" | "style")) {
+        attribute(key, value)
       }
     }
   }
   for (key, value) in self.attributes {
-    if (self.kind == "span" || self.kind == "a") && invalid_attribute_name(key) {
-      abort("Invalid attribute name '" + key + "'")
+    if kind is ("span" | "a") && invalid_attribute_name(key) {
+      abort("Invalid attribute name '\{key}'")
     }
-    out.write_string(" " + key + "=\"" + html_escape(value) + "\"")
+    attribute(key, value)
   }
-  if self.kind == "line" {
+  if kind == "line" {
     out.write_string("/>")
-    return out.to_string()
+    return
   }
   out.write_char('>')
   for child in self.children {
-    out.write_string(child.to_markup())
+    child.write_markup(out)
   }
-  out.write_string("</" + self.kind + ">")
-  out.to_string()
+  out.write_string("</\{kind}>")
 }
 
 ///|
@@ -289,6 +276,16 @@ fn size_from_children(node : HtmlNode) -> Unit {
 }
 
 ///|
+fn HtmlNode::apply_options(self : HtmlNode, options : Options) -> Unit {
+  if options.style >= 4 {
+    self.classes.push("mtight")
+  }
+  if options.get_color() is Some(color) {
+    self.set_style("color", color)
+  }
+}
+
+///|
 fn make_span(
   classes : Array[String],
   children : Array[HtmlNode],
@@ -296,12 +293,7 @@ fn make_span(
 ) -> HtmlNode {
   let node = html_node("span", classes~, children~)
   if options is Some(options) {
-    if options.style >= 4 {
-      node.classes.push("mtight")
-    }
-    if options.get_color() is Some(color) {
-      node.set_style("color", color)
-    }
+    node.apply_options(options)
   }
   size_from_children(node)
   node

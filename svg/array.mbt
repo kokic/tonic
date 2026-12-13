@@ -19,25 +19,29 @@ fn arr_is_cd(separation : @katex.ColumnSeparationType?) -> Bool {
 }
 
 ///|
-fn arr_separator_line(
+fn arr_rule(
   parts : Array[String],
-  x : Double,
-  h : Double,
-  d : Double,
+  position : Double,
+  start : Double,
+  end : Double,
   t : Double,
   dashed : Bool,
+  vertical~ : Bool = false,
 ) -> Unit {
-  if dashed {
-    let dash = 0.16
-    let gap = 0.12
-    let mut y = -d
-    while y < h {
-      let top = (y + dash).min(h)
-      parts.push(dec_ink([dec_rect_pts(x - t / 2.0, y, t, top - y)], false))
-      y = y + dash + gap
+  let edge = position - t / 2.0
+  let draw = (from : Double, length : Double) => {
+    let rect = if vertical {
+      dec_rect_pts(edge, from, t, length)
+    } else {
+      dec_rect_pts(from, edge, length, t)
     }
-  } else {
-    parts.push(dec_ink([dec_rect_pts(x - t / 2.0, -d, t, h + d)], false))
+    parts.push(dec_ink([rect], false))
+  }
+  guard dashed else { return draw(start, end - start) }
+  let dash = 0.16
+  let gap = 0.12
+  for pos = start; pos < end; pos = pos + dash + gap {
+    draw(pos, (pos + dash).min(end) - pos)
   }
 }
 
@@ -58,9 +62,7 @@ fn arr_box(
 ) -> Box raise RenderError {
   // Auto tags need a document-wide equation counter, which has no SVG analogue.
   let _ = auto_tags
-  if body.length() == 0 {
-    return empty_box()
-  }
+  guard !body.is_empty() else { return empty_box() }
   let point = measure({ number: 1.0, unit: "pt", }, ctx)
   let rule_thickness = 0.07
   let small = arr_is_small(separation)
@@ -89,20 +91,17 @@ fn arr_box(
   let hlines : Array[(Double, Bool)] = []
   let mut total = 0.0
   let place_lines = (lines : Array[Bool]) => {
-    let mut index = 0
-    for dashed in lines {
+    for index, dashed in lines {
       if index > 0 {
         total = total + 0.25
       }
       hlines.push((total + rule_thickness / 2, dashed))
       total += rule_thickness
-      index = index + 1
     }
   }
   place_lines(hlines_before_row.get(0).unwrap_or([]))
   let mut column_count = 0
-  for row_index = 0; row_index < body.length(); row_index = row_index + 1 {
-    let input_row = body[row_index]
+  for row_index, input_row in body {
     let mut h = strut_h
     let mut d = strut_d
     let cells = input_row.map(cell => {
@@ -150,13 +149,14 @@ fn arr_box(
       if !first_separator {
         x = x + 0.2
       }
-      arr_separator_line(
+      arr_rule(
         parts,
         x + rule_thickness / 2,
+        -(total - offset),
         offset,
-        total - offset,
         rule_thickness,
         separator == ":",
+        vertical=true,
       )
       x += rule_thickness
       description_index = description_index + 1
@@ -201,80 +201,33 @@ fn arr_box(
     description_index = description_index + 1
   }
   let table_width = x
-  for line in hlines {
-    let (position, dashed) = line
-    let y = offset - position
-    if dashed {
-      let dash = 0.16
-      let gap = 0.12
-      let mut left = 0.0
-      while left < table_width {
-        let right = (left + dash).min(table_width)
-        parts.push(
-          dec_ink(
-            [
-              dec_rect_pts(
-                left,
-                y - rule_thickness / 2.0,
-                right - left,
-                rule_thickness,
-              ),
-            ],
-            false,
-          ),
-        )
-        left = left + dash + gap
-      }
-    } else {
-      parts.push(
-        dec_ink(
-          [
-            dec_rect_pts(
-              0.0,
-              y - rule_thickness / 2.0,
-              table_width,
-              rule_thickness,
-            ),
-          ],
-          false,
-        ),
-      )
-    }
+  for (position, dashed) in hlines {
+    arr_rule(parts, offset - position, 0.0, table_width, rule_thickness, dashed)
   }
   let tag_boxes : Array[(Double, Box)] = []
   let mut tag_width = 0.0
   if tags is Some(tag_rows) {
-    for index = 0; index < rows.length(); index = index + 1 {
-      match tag_rows.get(index) {
-        Some(Some(tag)) if tag.length() > 0 => {
-          let box = expression(tag, ctx)
-          tag_width = tag_width.max(box.w)
-          tag_boxes.push((rows[index].y, box))
-        }
-        _ => ()
+    for index, row in rows {
+      guard tag_rows.get(index) is Some(Some(tag)) && !tag.is_empty() else {
+        continue
       }
+      let box = expression(tag, ctx)
+      tag_width = tag_width.max(box.w)
+      tag_boxes.push((row.y, box))
     }
   }
   let gap = if tag_width > 0.0 { 0.5 } else { 0.0 }
   let mut width = table_width
   if leqno && tag_width > 0.0 {
     let shift = svg_units(tag_width + gap)
-    let shifted : Array[String] = []
-    for part in parts {
-      shifted.push(
-        "<g transform=\"translate(" + shift + " 0)\">" + part + "</g>",
-      )
-    }
-    parts.clear()
-    for part in shifted {
-      parts.push(part)
-    }
+    parts.map_in_place(part => {
+      "<g transform=\"translate(\{shift} 0)\">\{part}</g>"
+    })
     width = width + tag_width + gap
   } else if tag_width > 0.0 {
     width = width + gap + tag_width
   }
-  for entry in tag_boxes {
-    let (position, box) = entry
+  for (position, box) in tag_boxes {
     let tag_x = if leqno { 0.0 } else { table_width + gap }
     parts.push(placed(box, tag_x, offset - position))
   }

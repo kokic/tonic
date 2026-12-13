@@ -1,24 +1,18 @@
 ///|
-fn delimiter_size(func_name : String) -> Int32 raise ParseFailure {
-  match func_name {
-    "\\bigl" | "\\bigr" | "\\bigm" | "\\big" => 1
-    "\\Bigl" | "\\Bigr" | "\\Bigm" | "\\Big" => 2
-    "\\biggl" | "\\biggr" | "\\biggm" | "\\bigg" => 3
-    "\\Biggl" | "\\Biggr" | "\\Biggm" | "\\Bigg" => 4
-    _ =>
-      raise InternalInvariant(
-        message="Unknown delimiter sizing function \{func_name}",
-      )
+fn delimiter_sizing(
+  func_name : String,
+) -> (Int32, AtomFamily) raise ParseFailure {
+  let (name, family) = match func_name {
+    [.. name, 'l'] => (name, Mopen)
+    [.. name, 'r'] => (name, Mclose)
+    [.. name, 'm'] => (name, Mrel)
+    _ => (func_name[:], Mord)
   }
-}
-
-///|
-fn delimiter_mclass(func_name : String) -> AtomFamily raise ParseFailure {
-  match func_name {
-    "\\bigl" | "\\Bigl" | "\\biggl" | "\\Biggl" => Mopen
-    "\\bigr" | "\\Bigr" | "\\biggr" | "\\Biggr" => Mclose
-    "\\bigm" | "\\Bigm" | "\\biggm" | "\\Biggm" => Mrel
-    "\\big" | "\\Big" | "\\bigg" | "\\Bigg" => Mord
+  match name {
+    "\\big" => (1, family)
+    "\\Big" => (2, family)
+    "\\bigg" => (3, family)
+    "\\Bigg" => (4, family)
     _ =>
       raise InternalInvariant(
         message="Unknown delimiter sizing function \{func_name}",
@@ -29,12 +23,12 @@ fn delimiter_mclass(func_name : String) -> AtomFamily raise ParseFailure {
 ///|
 fn delimiter_text(node : ParseNode) -> String? {
   match node {
-    Atom(text~, ..) => Some(text)
-    MathOrd(text~, ..) => Some(text)
-    TextOrd(text~, ..) => Some(text)
-    Spacing(text~, ..) => Some(text)
-    AccentToken(text~, ..) => Some(text)
-    OperatorToken(text~, ..) => Some(text)
+    Atom(text~, ..)
+    | MathOrd(text~, ..)
+    | TextOrd(text~, ..)
+    | Spacing(text~, ..)
+    | AccentToken(text~, ..)
+    | OperatorToken(text~, ..) => Some(text)
     _ => None
   }
 }
@@ -100,11 +94,12 @@ fn is_delimiter(text : String) -> Bool {
 }
 
 ///|
-fn checked_delimiter(
-  node : ParseNode,
-  func_name : String,
+fn FunctionContext::delimiter(
+  self : FunctionContext,
+  args : Array[ParseNode],
 ) -> String raise ParseFailure {
-  match delimiter_text(node) {
+  let func_name = self.func_name
+  match delimiter_text(require_function_arg(args, 0, func_name)) {
     Some(text) if is_delimiter(text) => text
     Some(text) =>
       raise InvalidArgument(
@@ -138,14 +133,12 @@ fn delim_sizing_handler(
   args : Array[ParseNode],
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
+  let (size, mclass) = delimiter_sizing(context.func_name)
   DelimSizing(
     mode=context.parser.mode,
-    size=delimiter_size(context.func_name),
-    mclass=delimiter_mclass(context.func_name),
-    delim=checked_delimiter(
-      require_function_arg(args, 0, context.func_name),
-      context.func_name,
-    ),
+    size~,
+    mclass~,
+    delim=context.delimiter(args),
   )
 }
 
@@ -168,10 +161,7 @@ fn left_right_closing_handler(
 ) -> ParseNode raise ParseFailure {
   LeftRightRight(
     mode=context.parser.mode,
-    delim=checked_delimiter(
-      require_function_arg(args, 0, context.func_name),
-      context.func_name,
-    ),
+    delim=context.delimiter(args),
     color=context.parser.current_color(),
   )
 }
@@ -193,12 +183,7 @@ fn left_right_handler(
   args : Array[ParseNode],
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  context.parser.parse_left_right(
-    checked_delimiter(
-      require_function_arg(args, 0, context.func_name),
-      context.func_name,
-    ),
-  )
+  context.parser.parse_left_right(context.delimiter(args))
 }
 
 ///|
@@ -218,10 +203,7 @@ fn middle_handler(
   args : Array[ParseNode],
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  let delim = checked_delimiter(
-    require_function_arg(args, 0, context.func_name),
-    context.func_name,
-  )
+  let delim = context.delimiter(args)
   guard context.parser.in_left_right() else {
     raise InvalidArgument(message="\\middle without preceding \\left", loc=None)
   }

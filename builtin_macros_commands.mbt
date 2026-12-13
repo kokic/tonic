@@ -1,12 +1,23 @@
 ///|
-fn digit_value(text : String) -> Int32? {
-  if text.length() != 1 {
-    None
-  } else {
-    Some(@string.parse_int(text[:], radix=16)) catch {
-      _ => None
-    }
+fn digit_value(text : String, base : Int32) -> Int32? {
+  let digit = match text {
+    ['0'..<='9' as c] => c.to_int() - '0'
+    ['A'..<='F' as c] => c.to_int() - 'A' + 10
+    ['a'..<='f' as c] => c.to_int() - 'a' + 10
+    _ => return None
   }
+  guard digit < base else { None }
+  Some(digit)
+}
+
+///|
+fn saturating_append_digit(
+  number : Int32,
+  base : Int32,
+  digit : Int32,
+) -> Int32 {
+  guard number <= (2147483647 - digit) / base else { 2147483647 }
+  number * base + digit
 }
 
 ///|
@@ -26,118 +37,88 @@ fn parse_char_number(
   first : Token,
   base : Int32,
 ) -> Int32 raise ParseFailure {
-  guard digit_value(first.text) is Some(value) && value < base else {
+  guard digit_value(first.text, base) is Some(first_digit) else {
     raise InvalidArgument(
       message="Invalid base-\{base} digit \{first.text}",
       loc=first.loc,
     )
   }
-  let first_digit = value
   for number = first_digit {
-    let token = context.peek_raw()
-    match digit_value(token.text) {
-      Some(digit) if digit < base => {
-        let _ = context.next_raw()
-        let next = if number > (2147483647 - digit) / base {
-          2147483647
-        } else {
-          number * base + digit
-        }
-        continue next
-      }
-      _ => break number
+    guard digit_value(context.peek_raw().text, base) is Some(digit) else {
+      break number
     }
+    ignore(context.next_raw())
+    continue saturating_append_digit(number, base, digit)
   }
 }
 
 ///|
 fn char_macro(context : MacroContext) -> MacroReplacement raise ParseFailure {
   let first = context.next_raw()
-  let number = if first.text == "`" {
-    char_code_from_token(context.next_raw())
-  } else {
-    let (base, digit) = if first.text == "'" {
-      (8, context.next_raw())
-    } else if first.text == "\"" {
-      (16, context.next_raw())
-    } else {
-      (10, first)
-    }
-    parse_char_number(context, digit, base)
+  let number = match first.text {
+    "`" => char_code_from_token(context.next_raw())
+    "'" => parse_char_number(context, context.next_raw(), 8)
+    "\"" => parse_char_number(context, context.next_raw(), 16)
+    _ => parse_char_number(context, first, 10)
   }
   Text("\\@char{\{number}}")
 }
 
 ///|
 fn parse_argument_count(text : String) -> Int32? {
+  let digits = text.trim(chars=" \t\n\r")
+  guard !digits.is_empty() else { None }
   let mut number = 0
-  let mut saw_digit = false
-  let mut trailing_space = false
-  for code in text {
-    if code >= '0' && code <= '9' && !trailing_space {
-      saw_digit = true
-      let digit = code.to_int() - ('0' : Char).to_int()
-      number = if number > (2147483647 - digit) / 10 {
-        2147483647
-      } else {
-        number * 10 + digit
-      }
-    } else if code == ' ' || code == '\t' || code == '\n' || code == '\r' {
-      if saw_digit {
-        trailing_space = true
-      }
-    } else {
-      return None
-    }
+  for code in digits {
+    guard code.is_ascii_digit() else { return None }
+    number = saturating_append_digit(number, 10, code.to_int() - '0')
   }
-  if saw_digit {
-    Some(number)
-  } else {
-    None
-  }
+  Some(number)
+}
+
+///|
+priv enum CommandPolicy {
+  NewCommand
+  RenewCommand
+  ProvideCommand
 }
 
 ///|
 fn define_command_macro(
   context : MacroContext,
-  exists_ok : Bool,
-  nonexists_ok : Bool,
-  skip_if_exists : Bool,
+  policy : CommandPolicy,
 ) -> MacroReplacement raise ParseFailure {
-  let name_arg = context.consume_arg(None).tokens
-  guard name_arg.length() == 1 else {
+  guard context.consume_macro_arg() is [{ text: name, .. }] else {
     raise InvalidArgument(
       message="\\newcommand's first argument must be a macro name",
       loc=None,
     )
   }
-  let name = name_arg[0].text
   let exists = context.is_defined(name)
-  guard !exists || exists_ok else {
+  if exists && policy is NewCommand {
     raise InvalidArgument(
       message="\\newcommand{\{name}} attempting to redefine \{name}; use \\renewcommand",
       loc=None,
     )
   }
-  guard exists || nonexists_ok else {
+  if !exists && policy is RenewCommand {
     raise InvalidArgument(
       message="\\renewcommand{\{name}} when command \{name} does not yet exist; use \\newcommand",
       loc=None,
     )
   }
-  let body = context.consume_arg(None).tokens
-  let (body, num_args) = if body.length() == 1 && body[0].text == "[" {
+  let body = context.consume_macro_arg()
+  let (body, num_args) = if body is [{ text: "[", .. }] {
     let count = parse_optional_arg_count(context)
-    (context.consume_arg(None).tokens, count)
+    (context.consume_macro_arg(), count)
   } else {
     (body, 0)
   }
-  if !(exists && skip_if_exists) {
-    context.macros.set(
-      name,
-      Some(MacroDefinition::expansion(MacroExpansion::make(body, num_args~))),
-    )
-  }
+  guard !(exists && policy is ProvideCommand) else { Text("") }
+  context.macros.set(
+    name,
+    Some(Expansion(MacroExpansion::make(body, num_args~))),
+  )
   Text("")
 }
 
@@ -148,7 +129,7 @@ fn parse_optional_arg_count(context : MacroContext) -> Int32 raise ParseFailure 
   let builder = StringBuilder()
   for ;; {
     let token = context.expand_next_token()
-    if token.text == "]" || token.text == "EOF" {
+    if token.text is ("]" | "EOF") {
       break
     }
     builder.write_string(token.text)
@@ -167,19 +148,19 @@ fn parse_optional_arg_count(context : MacroContext) -> Int32 raise ParseFailure 
 fn new_command_macro(
   context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
-  define_command_macro(context, false, true, false)
+  define_command_macro(context, NewCommand)
 }
 
 ///|
 fn renew_command_macro(
   context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
-  define_command_macro(context, true, false, false)
+  define_command_macro(context, RenewCommand)
 }
 
 ///|
 fn provide_command_macro(
   context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
-  define_command_macro(context, true, true, true)
+  define_command_macro(context, ProvideCommand)
 }

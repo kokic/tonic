@@ -40,21 +40,19 @@ fn second_of_two_macro(
 fn if_next_char_macro(
   context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
-  let args = context.consume_args(3, None)
+  let pattern = context.consume_macro_arg()
+  let yes = context.consume_macro_arg()
+  let no = context.consume_macro_arg()
   context.consume_spaces_raw()
   let next = context.peek_raw()
-  let selected = if args[0].length() == 1 && args[0][0].text == next.text {
-    args[1]
-  } else {
-    args[2]
-  }
-  Tokens(selected)
+  Tokens(if pattern is [token] && token.text == next.text { yes } else { no })
 }
 
 ///|
 fn text_or_math_macro(
   context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
-  let args = context.consume_args(2, None)
-  Tokens(if context.mode == Text { args[0] } else { args[1] })
+  let text = context.consume_macro_arg()
+  let math = context.consume_macro_arg()
+  Tokens(if context.mode is Text { text } else { math })
 }

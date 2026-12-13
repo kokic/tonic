@@ -55,35 +55,18 @@ fn render_xarrow(
   state : RenderState,
 ) -> MathMlNode {
   let state = { ..state, style: @backend.script_style(state.style), }
-  let arrow = stretchy(label).with_attribute(
-    "minsize",
-    if label.has_prefix("\\x") {
-      "1.75em"
-    } else {
-      "3em"
-    },
-  )
+  let width = if label.has_prefix("\\x") { "1.75em" } else { "3em" }
+  let arrow = stretchy(label).with_attribute("minsize", width)
+  fn padded(node : @katex.ParseNode) -> MathMlNode {
+    element("mpadded", children=[render_group(node, state)], attributes=[
+      ("width", "+0.6em"),
+      ("lspace", "0.3em"),
+    ])
+  }
   match below {
     Some(lower) =>
-      element("munderover", children=[
-        arrow,
-        element("mpadded", children=[render_group(lower, state)], attributes=[
-          ("width", "+0.6em"),
-          ("lspace", "0.3em"),
-        ]),
-        element("mpadded", children=[render_group(body, state)], attributes=[
-          ("width", "+0.6em"),
-          ("lspace", "0.3em"),
-        ]),
-      ])
-    None =>
-      element("mover", children=[
-        arrow,
-        element("mpadded", children=[render_group(body, state)], attributes=[
-          ("width", "+0.6em"),
-          ("lspace", "0.3em"),
-        ]),
-      ])
+      element("munderover", children=[arrow, padded(lower), padded(body)])
+    None => element("mover", children=[arrow, padded(body)])
   }
 }
 

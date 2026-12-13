@@ -1,53 +1,20 @@
 ///|
 /// Reads the longest decimal prefix accepted by JavaScript's parseFloat.
 fn parse_array_stretch_number(text : String) -> Double? {
-  let start = text
-    .trim_start(
-      chars=" \t\n\r\u{000b}\u{000c}\u{00a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}",
-    )
-    .start_offset()
-  let len = text.length()
-  let mut index = start
-  if index < len && (text[index] == '+' || text[index] == '-') {
-    index = index + 1
+  let text = text.trim_start(
+    chars=" \t\n\r\u{000b}\u{000c}\u{00a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}",
+  )
+  let prefix = lexmatch text with longest {
+    (
+      re"^[+\-]?(Infinity|([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+\-]?[0-9]+)?)" as prefix,
+      after=_,
+    ) => prefix
+    _ => return None
   }
-  if index + 8 <= len &&
-    text.unsafe_substring(start=index, end=index + 8) == "Infinity" {
-    return Some(if text[start] == '-' { -1.0 / 0.0 } else { 1.0 / 0.0 })
-  }
-  let integer_start = index
-  while index < len && is_ascii_digit_code_unit(text[index]) {
-    index = index + 1
-  }
-  let integer_digits = index - integer_start
-  let mut fraction_digits = 0
-  if index < len && text[index] == '.' {
-    index = index + 1
-    let fraction_start = index
-    while index < len && is_ascii_digit_code_unit(text[index]) {
-      index = index + 1
-    }
-    fraction_digits = index - fraction_start
-  }
-  guard integer_digits > 0 || fraction_digits > 0 else { None }
-  if index < len && (text[index] == 'e' || text[index] == 'E') {
-    let exponent_start = index
-    index = index + 1
-    if index < len && (text[index] == '+' || text[index] == '-') {
-      index = index + 1
-    }
-    let digits_start = index
-    while index < len && is_ascii_digit_code_unit(text[index]) {
-      index = index + 1
-    }
-    if index == digits_start {
-      index = exponent_start
-    }
-  }
-  // The prefix has valid decimal syntax. MoonBit reports overflow as an error,
-  // whereas JavaScript parseFloat returns the corresponding infinity.
-  let value = @string.parse_double(text[start:index]) catch {
-    _ => if text[start] == '-' { -1.0 / 0.0 } else { 1.0 / 0.0 }
+  // MoonBit reports overflow as an error, whereas JavaScript parseFloat
+  // returns the corresponding infinity.
+  let value = @string.parse_double(prefix) catch {
+    _ => if prefix is ['-', ..] { -1.0 / 0.0 } else { 1.0 / 0.0 }
   }
   Some(value)
 }
@@ -86,27 +53,11 @@ fn Parser::consume_array_hlines(
     self.consume()
     self.consume_spaces()
   }
-  while self.peek().text == "\\hline" || self.peek().text == "\\hdashline" {
-    let dashed = self.peek().text == "\\hdashline"
-    self.consume()
-    lines.push(dashed)
+  while self.peek().text is ("\\hline" | "\\hdashline") {
+    lines.push(self.next().text == "\\hdashline")
     self.consume_spaces()
   }
   lines
-}
-
-///|
-fn Parser::take_array_tag(
-  self : Parser,
-  auto_tag : Bool?,
-) -> (Array[ParseNode]?, Bool) raise ParseFailure {
-  guard auto_tag is Some(automatic) else { (None, false) }
-  guard self.gullet.macros.get("\\df@tag") is Some(_) else {
-    (None, automatic && self.gullet.macros.get("\\@eqnsw") is Some(Text("1")))
-  }
-  let tag = self.subparse([Token::make("\\df@tag")])
-  self.gullet.macros.set("\\df@tag", None, global=true)
-  (Some(tag), false)
 }
 
 ///|
@@ -119,11 +70,17 @@ fn Parser::push_array_tag(
   auto_tags : Array[Bool],
   auto_tag : Bool?,
 ) -> Unit raise ParseFailure {
-  let (tag, automatic) = self.take_array_tag(auto_tag)
-  if auto_tag is Some(_) {
-    tags.push(tag)
-    auto_tags.push(automatic)
+  guard auto_tag is Some(automatic) else { return }
+  let (tag, automatic) = {
+    guard self.gullet.macros.get("\\df@tag") is Some(_) else {
+      (None, automatic && self.gullet.macros.get("\\@eqnsw") is Some(Text("1")))
+    }
+    let tag = self.subparse([Token::make("\\df@tag")])
+    self.gullet.macros.set("\\df@tag", None, global=true)
+    (Some(tag), false)
   }
+  tags.push(tag)
+  auto_tags.push(automatic)
 }
 
 ///|
@@ -132,27 +89,12 @@ fn Parser::push_array_tag(
 fn Parser::parse_array_row_gap(
   self : Parser,
 ) -> Measurement? raise ParseFailure {
-  if self.peek_raw().text == " " {
-    None
-  } else {
-    match self.parse_size_group(true) {
-      Some(Size(value~, ..)) => Some(value)
-      Some(_) => raise InternalInvariant(message="Expected array row gap")
-      None => None
-    }
+  guard self.peek_raw().text != " " else { None }
+  match self.parse_size_group(true) {
+    Some(Size(value~, ..)) => Some(value)
+    Some(_) => raise InternalInvariant(message="Expected array row gap")
+    None => None
   }
-}
-
-///|
-/// True when the current row already holds `max_columns` cells, so the next
-/// `&` would exceed the declared column limit.
-fn array_row_at_max(
-  body : Array[Array[ParseNode]],
-  max_columns : Int32?,
-) -> Bool {
-  max_columns.map_or(false, maximum => {
-    body.last() is Some(row) && row.length() >= maximum
-  })
 }
 
 ///|
@@ -191,25 +133,25 @@ pub fn Parser::parse_array_environment(
     )
     self.gullet.end_group()
     self.gullet.begin_group()
-    guard body.last() is Some(row) else {
+    guard body is [.., row] else {
       raise InternalInvariant(message="Missing array row")
     }
     row.push(cell)
     match self.peek().text {
       "&" => {
-        guard !array_row_at_max(body, options.max_columns) else {
+        if options.max_columns is Some(maximum) && row.length() >= maximum {
           raise InvalidArgument(message="Too many tab characters: &", loc=None)
         }
         self.consume()
       }
       "\\end" => {
         self.push_array_tag(tags, auto_tags, options.auto_tag)
-        if row.length() == 1 &&
+        if row is [_] &&
           empty_cell &&
           (body.length() > 1 || !options.empty_single_row) &&
-          !(tags.last() is Some(Some(_))) &&
-          !(auto_tags.last() is Some(true)) {
-          let _ = body.pop()
+          !(tags is [.., Some(_)]) &&
+          !(auto_tags is [.., true]) {
+          ignore(body.pop())
         }
         break
       }

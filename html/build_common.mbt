@@ -22,69 +22,50 @@ fn vlist_elem(
   margin_right? : String,
   wrapper_classes~ : Array[String] = [],
   wrapper_style~ : Array[(String, String)] = [],
-) -> VListChild {
-  VElem({
-    node,
-    shift,
-    margin_left,
-    margin_right,
-    wrapper_classes,
-    wrapper_style,
-  })
+) -> VListElement {
+  { node, shift, margin_left, margin_right, wrapper_classes, wrapper_style, }
 }
 
 ///|
-fn make_vlist(
-  position_type : String,
-  position_data : Double,
-  children : Array[VListChild],
-  _options : Options,
-) -> HtmlNode {
-  guard !children.is_empty() else { make_span(["vlist-t"], []) }
-  let (children, depth) = if position_type == "individualShift" {
-    let first = match children[0] {
-      VElem(item) => item
-      _ => abort("Expected vlist element")
-    }
-    let depth = -first.shift - first.node.depth
-    let mut current = depth
-    let mut previous = first
-    let output : Array[VListChild] = [children[0]]
-    for i = 1; i < children.length(); i = i + 1 {
-      let item = match children[i] {
-        VElem(item) => item
-        _ => abort("Expected vlist element")
+priv enum VList {
+  Top(Double, Array[VListChild])
+  Bottom(Double, Array[VListChild])
+  FirstBaseline(VListElement, Array[VListChild])
+  Shift(Double, VListElement)
+  IndividualShift(Array[VListElement])
+}
+
+///|
+fn make_vlist(list : VList) -> HtmlNode {
+  let (children, depth) : (Array[VListChild], Double) = match list {
+    IndividualShift([]) | Top(_, []) | Bottom(_, []) =>
+      return make_span(["vlist-t"], [])
+    IndividualShift([first, .. rest]) => {
+      let depth = -first.shift - first.node.depth
+      let mut current = depth
+      let mut previous = first.node
+      let output = [VElem(first)]
+      for item in rest {
+        let diff = -item.shift - current - item.node.depth
+        output.push(VKern(diff - (previous.height + previous.depth)))
+        output.push(VElem(item))
+        current += diff
+        previous = item.node
       }
-      let diff = -item.shift - current - item.node.depth
-      let size = diff - (previous.node.height + previous.node.depth)
-      current = current + diff
-      output.push(VKern(size))
-      output.push(children[i])
-      previous = item
+      (output, depth)
     }
-    (output, depth)
-  } else if position_type == "top" {
-    let mut bottom = position_data
-    for child in children {
-      bottom = bottom -
-        (match child {
-          VKern(size) => size
-          VElem(item) => item.node.height + item.node.depth
-        })
+    Top(height, children) => {
+      let bottom = children.fold(init=height, (bottom, child) => {
+        match child {
+          VKern(size) => bottom - size
+          VElem(item) => bottom - (item.node.height + item.node.depth)
+        }
+      })
+      (children, bottom)
     }
-    (children, bottom)
-  } else if position_type == "bottom" {
-    (children, -position_data)
-  } else {
-    let first = match children[0] {
-      VElem(item) => item
-      _ => abort("Expected vlist element")
-    }
-    (
-      children,
-      -first.node.depth -
-      (if position_type == "shift" { position_data } else { 0.0 }),
-    )
+    Bottom(depth, children) => (children, -depth)
+    FirstBaseline(first, rest) => ([VElem(first), ..rest], -first.node.depth)
+    Shift(offset, item) => ([VElem(item)], -item.node.depth - offset)
   }
   let mut pstrut_size = 0.0
   for child in children {

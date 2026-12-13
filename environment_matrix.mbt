@@ -1,12 +1,6 @@
 ///|
 fn matrix_column_count(body : Array[Array[ParseNode]]) -> Int32 {
-  let mut count = 0
-  for row in body {
-    if row.length() > count {
-      count = row.length()
-    }
-  }
-  count
+  body.fold(init=0, (count, row) => count.max(row.length()))
 }
 
 ///|
@@ -53,9 +47,8 @@ fn array_with_columns(
 }
 
 ///|
-fn matrix_delimiters(name : String) -> (String, String)? {
+fn matrix_delimiters(name : StringView) -> (String, String)? {
   match name {
-    "matrix" => None
     "pmatrix" => Some(("(", ")"))
     "bmatrix" => Some(("[", "]"))
     "Bmatrix" => Some(("\\{", "\\}"))
@@ -71,22 +64,11 @@ fn matrix_environment_handler(
   _ : Array[ParseNode],
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  let starred = context.env_name.length() > 0 &&
-    context.env_name[context.env_name.length() - 1] == '*'
-  let base_name = if starred {
-    context.env_name.unsafe_substring(
-      start=0,
-      end=context.env_name.length() - 1,
-    )
-  } else {
-    context.env_name
+  let (base_name, alignment) = match context.env_name {
+    [.. base, '*'] =>
+      (base, context.parser.parse_matrix_alignment().unwrap_or("c"))
+    name => (name[:], "c")
   }
-  let requested_alignment = if starred {
-    context.parser.parse_matrix_alignment()
-  } else {
-    None
-  }
-  let alignment = requested_alignment.unwrap_or("c")
   let array = context.parser.parse_array_environment({
     columns: None,
     array_stretch: None,
@@ -100,24 +82,19 @@ fn matrix_environment_handler(
     add_jot: false,
     column_separation_type: None,
   })
-  let array = match array {
-    Array(body~, ..) =>
-      array_with_columns(
-        array,
-        matrix_columns(matrix_column_count(body), alignment),
-      )
-    _ => raise InternalInvariant(message="Expected matrix array")
+  guard array is Array(body~, ..) else {
+    raise InternalInvariant(message="Expected matrix array")
   }
-  matrix_delimiters(base_name).map_or(array, value => {
-    let (left, right) = value
-    LeftRight(
-      mode=context.parser.mode,
-      body=[array],
-      left~,
-      right~,
-      right_color=None,
-    )
-  })
+  let columns = matrix_columns(matrix_column_count(body), alignment)
+  let array = array_with_columns(array, columns)
+  guard matrix_delimiters(base_name) is Some((left, right)) else { array }
+  LeftRight(
+    mode=context.parser.mode,
+    body=[array],
+    left~,
+    right~,
+    right_color=None,
+  )
 }
 
 ///|
@@ -139,9 +116,8 @@ fn smallmatrix_environment_handler(
     add_jot: false,
     column_separation_type: Some(SmallSeparation),
   })
-  match array {
-    Array(body~, ..) =>
-      array_with_columns(array, matrix_columns(matrix_column_count(body), "c"))
-    _ => raise InternalInvariant(message="Expected smallmatrix array")
+  guard array is Array(body~, ..) else {
+    raise InternalInvariant(message="Expected smallmatrix array")
   }
+  array_with_columns(array, matrix_columns(matrix_column_count(body), "c"))
 }

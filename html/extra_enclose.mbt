@@ -64,7 +64,7 @@ fn extra_enclose(
   border : String?,
   options : Options,
 ) -> HtmlNode {
-  let inner = extra_wrap_fragment(build_group(body, options), options)
+  let inner = layout_wrap_fragment(build_group(body, options), options)
   let label = command.unsafe_substring(start=1, end=command.length())
   let single_char = extra_character_box(body)
   let (image, image_shift) = if label == "sout" {
@@ -115,7 +115,7 @@ fn extra_enclose(
     let image = extra_stretchy_enclose(
       inner, label, top_pad, bottom_pad, options,
     )
-    if label == "fbox" || label == "boxed" || label == "fcolorbox" {
+    if label is ("fbox" | "boxed" | "fcolorbox") {
       image.set_style("borderStyle", "solid")
       image.set_style("borderWidth", make_em(rule_thickness))
     } else if label == "angl" && rule_thickness != 0.049 {
@@ -131,7 +131,7 @@ fn extra_enclose(
     (image, inner.depth + bottom_pad)
   }
   let children = if background is Some(_) {
-    [vlist_elem(image, shift=image_shift), vlist_elem(inner, shift=0.0)]
+    [vlist_elem(image, shift=image_shift), vlist_elem(inner)]
   } else {
     let classes = if label.contains("cancel") || label == "phase" {
       ["svg-align"]
@@ -139,11 +139,11 @@ fn extra_enclose(
       []
     }
     [
-      vlist_elem(inner, shift=0.0),
+      vlist_elem(inner),
       vlist_elem(image, shift=image_shift, wrapper_classes=classes),
     ]
   }
-  let vlist = make_vlist("individualShift", 0.0, children, options)
+  let vlist = make_vlist(IndividualShift(children))
   if label.contains("cancel") {
     vlist.height = inner.height
     vlist.depth = inner.depth
