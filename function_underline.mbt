@@ -15,7 +15,7 @@ fn underline_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   Underline(
-    mode=context.mode,
+    mode=context.parser.mode,
     body=require_function_arg(args, 0, context.func_name),
   )
 }

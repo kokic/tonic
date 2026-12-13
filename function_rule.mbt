@@ -32,7 +32,7 @@ fn rule_handler(
     .unwrap_or(None)
     .map(arg => require_size_argument(arg, context.func_name))
   Rule(
-    mode=context.mode,
+    mode=context.parser.mode,
     shift~,
     width=require_size_argument(
       require_function_arg(args, 0, context.func_name),

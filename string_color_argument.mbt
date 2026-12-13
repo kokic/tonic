@@ -3,19 +3,16 @@ fn Parser::parse_string_group(
   self : Parser,
   optional : Bool,
 ) -> Token? raise ParseFailure {
-  match self.gullet.scan_argument(optional) {
+  match self.raw().scan_argument(optional) {
     None => None
     Some(arg_token) => {
       let builder = StringBuilder()
       for ;; {
-        let token = self.fetch()
+        let token = self.next()
         if token.text == "EOF" {
-          self.consume()
-          arg_token.text = builder.to_string()
-          break Some(arg_token)
+          break Some({ ..arg_token, text: builder.to_string(), })
         }
         builder.write_string(token.text)
-        self.consume()
       }
     }
   }

@@ -120,7 +120,7 @@ fn big_operator_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   symbol_operator(
-    context.mode,
+    context.parser.mode,
     true,
     canonical_operator_name(big_operator_commands, context.func_name),
   )
@@ -138,7 +138,7 @@ fn mathop_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   Op(
-    mode=context.mode,
+    mode=context.parser.mode,
     limits=false,
     always_handle_sup_sub=false,
     parent_is_sup_sub=false,
@@ -161,7 +161,7 @@ fn named_operator_handler(
   _args : Array[ParseNode],
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  named_operator(context.mode, false, context.func_name)
+  named_operator(context.parser.mode, false, context.func_name)
 }
 
 ///|
@@ -180,7 +180,7 @@ fn limited_named_operator_handler(
   _args : Array[ParseNode],
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  named_operator(context.mode, true, context.func_name)
+  named_operator(context.parser.mode, true, context.func_name)
 }
 
 ///|
@@ -200,7 +200,7 @@ fn integral_operator_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   symbol_operator(
-    context.mode,
+    context.parser.mode,
     false,
     canonical_operator_name(integral_operator_commands, context.func_name),
   )

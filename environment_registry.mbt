@@ -14,14 +14,9 @@ pub(all) struct ArrayEnvironmentOptions {
 }
 
 ///|
-pub(all) struct EnvironmentContext {
-  mode : Mode
-  display_mode : Bool
-  leqno : Bool
+pub struct EnvironmentContext {
+  parser : Parser
   env_name : String
-  parse_array : (ArrayEnvironmentOptions) -> ParseNode raise ParseFailure
-  parse_matrix_alignment : () -> String? raise ParseFailure
-  parse_cd : () -> ParseNode raise ParseFailure
 }
 
 ///|
@@ -95,7 +90,7 @@ fn array_environment_handler(
     require_function_arg(args, 0, "\\begin{\{context.env_name}}"),
     context.env_name,
   )
-  (context.parse_array)({
+  context.parser.parse_array_environment({
     columns: Some(columns),
     array_stretch: None,
     hskip_before_and_after: true,

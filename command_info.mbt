@@ -113,15 +113,12 @@ pub fn builtin_commands() -> Array[CommandInfo] {
       )
     }
   }
-  for name, _ in builtin_dynamic_macro_definitions {
-    guard is_public_builtin_command(name) else { continue }
-    commands[name] = macro_command_info(name, [], commands.get(name))
-  }
-  for name, definition in builtin_static_macro_definitions {
+  for name, definition in builtin_macro_definitions {
     guard is_public_builtin_command(name) else { continue }
     let count = match definition {
       Text(expansion) => inferred_argument_count(expansion)
       Expansion(expansion) => expansion.num_args
+      Dynamic(_) => 0
     }
     commands[name] = macro_command_info(
       name,

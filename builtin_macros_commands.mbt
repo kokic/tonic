@@ -22,7 +22,7 @@ fn char_code_from_token(token : Token) -> Int32 raise ParseFailure {
 
 ///|
 fn parse_char_number(
-  context : MacroExpander,
+  context : MacroContext,
   first : Token,
   base : Int32,
 ) -> Int32 raise ParseFailure {
@@ -34,10 +34,10 @@ fn parse_char_number(
   }
   let first_digit = value
   for number = first_digit {
-    let token = context.future()
+    let token = context.peek_raw()
     match digit_value(token.text) {
       Some(digit) if digit < base => {
-        let _ = context.pop_token()
+        let _ = context.next_raw()
         let next = if number > (2147483647 - digit) / base {
           2147483647
         } else {
@@ -51,21 +51,21 @@ fn parse_char_number(
 }
 
 ///|
-fn char_macro(context : MacroExpander) -> MacroReplacement raise ParseFailure {
-  let first = context.pop_token()
+fn char_macro(context : MacroContext) -> MacroReplacement raise ParseFailure {
+  let first = context.next_raw()
   let number = if first.text == "`" {
-    char_code_from_token(context.pop_token())
+    char_code_from_token(context.next_raw())
   } else {
     let (base, digit) = if first.text == "'" {
-      (8, context.pop_token())
+      (8, context.next_raw())
     } else if first.text == "\"" {
-      (16, context.pop_token())
+      (16, context.next_raw())
     } else {
       (10, first)
     }
     parse_char_number(context, digit, base)
   }
-  ReplacementText("\\@char{\{number}}")
+  Text("\\@char{\{number}}")
 }
 
 ///|
@@ -99,7 +99,7 @@ fn parse_argument_count(text : String) -> Int32? {
 
 ///|
 fn define_command_macro(
-  context : MacroExpander,
+  context : MacroContext,
   exists_ok : Bool,
   nonexists_ok : Bool,
   skip_if_exists : Bool,
@@ -138,15 +138,13 @@ fn define_command_macro(
       Some(MacroDefinition::expansion(MacroExpansion::make(body, num_args~))),
     )
   }
-  ReplacementText("")
+  Text("")
 }
 
 ///|
 /// Expands tokens until `]` (or EOF) and parses them as the optional
 /// `[number of arguments]` declaration of `\newcommand`.
-fn parse_optional_arg_count(
-  context : MacroExpander,
-) -> Int32 raise ParseFailure {
+fn parse_optional_arg_count(context : MacroContext) -> Int32 raise ParseFailure {
   let builder = StringBuilder()
   for ;; {
     let token = context.expand_next_token()
@@ -167,21 +165,21 @@ fn parse_optional_arg_count(
 
 ///|
 fn new_command_macro(
-  context : MacroExpander,
+  context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
   define_command_macro(context, false, true, false)
 }
 
 ///|
 fn renew_command_macro(
-  context : MacroExpander,
+  context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
   define_command_macro(context, true, false, false)
 }
 
 ///|
 fn provide_command_macro(
-  context : MacroExpander,
+  context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
   define_command_macro(context, true, true, true)
 }

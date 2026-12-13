@@ -15,7 +15,7 @@ fn phantom_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   Phantom(
-    mode=context.mode,
+    mode=context.parser.mode,
     body=ord_argument(require_function_arg(args, 0, context.func_name)),
   )
 }
@@ -37,7 +37,7 @@ fn vphantom_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   VPhantom(
-    mode=context.mode,
+    mode=context.parser.mode,
     body=require_function_arg(args, 0, context.func_name),
   )
 }

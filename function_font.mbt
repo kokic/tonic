@@ -61,7 +61,7 @@ fn font_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   Font(
-    mode=context.mode,
+    mode=context.parser.mode,
     font=command_font(font_commands, context.func_name),
     body=normalize_argument(require_function_arg(args, 0, context.func_name)),
   )
@@ -80,9 +80,9 @@ fn boldsymbol_handler(
 ) -> ParseNode raise ParseFailure {
   let body = require_function_arg(args, 0, context.func_name)
   MClass(
-    mode=context.mode,
+    mode=context.parser.mode,
     mclass=binrel_class(body),
-    body=[Font(mode=context.mode, font="boldsymbol", body~)],
+    body=[Font(mode=context.parser.mode, font="boldsymbol", body~)],
     is_character_box=is_character_box(body),
   )
 }
@@ -103,10 +103,13 @@ fn old_font_handler(
   _args : Array[ParseNode],
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  let body = (context.parse_expression)(true, context.break_on_token_text)
+  let body = context.parser.parse_expression(
+    break_on_infix=true,
+    break_on_token_text?=context.break_on_token_text,
+  )
   Font(
-    mode=context.mode,
+    mode=context.parser.mode,
     font=command_font(old_font_commands, context.func_name),
-    body=OrdGroup(mode=context.mode, loc=None, body~, semisimple=false),
+    body=OrdGroup(mode=context.parser.mode, loc=None, body~, semisimple=false),
   )
 }

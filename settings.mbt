@@ -60,6 +60,7 @@ pub struct Settings {
   max_expand : Int32
   global_group : Bool
   macros : Map[String, String]
+  dynamic_macros : Map[String, MacroHandler]
   macro_store : Macros?
   strict : Strictness
   strict_warning_handler : StrictWarningHandler?
@@ -76,6 +77,7 @@ pub fn Settings::make(
   max_expand~ : Int32 = 1000,
   global_group~ : Bool = false,
   macros~ : Map[String, String] = Map([]),
+  dynamic_macros~ : Map[String, MacroHandler] = Map([]),
   macro_store? : Macros,
   strict~ : Strictness = Ignore,
   strict_warning_handler? : StrictWarningHandler,
@@ -90,6 +92,7 @@ pub fn Settings::make(
     max_expand,
     global_group,
     macros,
+    dynamic_macros,
     macro_store,
     strict,
     strict_warning_handler,
@@ -106,7 +109,14 @@ pub impl Default for Settings with fn default() {
 fn Settings::macro_definitions(self : Settings) -> Map[String, MacroDefinition] {
   let definitions : Map[String, MacroDefinition] = Map([])
   for name, expansion in self.macros {
-    definitions[name] = MacroDefinition::text(expansion)
+    if !self.dynamic_macros.contains(name) {
+      definitions[name] = Text(expansion)
+    }
+  }
+  if self.macro_store is Some(store) {
+    for name, definition in store.0 {
+      definitions[name] = definition
+    }
   }
   definitions
 }

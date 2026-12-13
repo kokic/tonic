@@ -16,7 +16,7 @@ fn colorbox_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   Enclose(
-    mode=context.mode,
+    mode=context.parser.mode,
     label=context.func_name,
     background_color=Some(require_color_argument(args, context.func_name)),
     border_color=None,
@@ -42,7 +42,7 @@ fn fcolorbox_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   Enclose(
-    mode=context.mode,
+    mode=context.parser.mode,
     label=context.func_name,
     border_color=Some(require_color_argument_at(args, 0, context.func_name)),
     background_color=Some(require_color_argument_at(args, 1, context.func_name)),
@@ -81,8 +81,8 @@ fn sout_handler(
   args : Array[ParseNode],
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  if context.mode == Math {
-    (context.report_nonstrict)(
+  if context.parser.mode == Math {
+    context.report_nonstrict(
       "mathVsSout", "LaTeX's \\sout works only in text mode",
     )
   }
@@ -115,7 +115,7 @@ fn enclose_node(
   body_index : Int32,
 ) -> ParseNode raise ParseFailure {
   Enclose(
-    mode=context.mode,
+    mode=context.parser.mode,
     label=context.func_name,
     background_color=None,
     border_color=None,

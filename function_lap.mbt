@@ -25,7 +25,7 @@ fn lap_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   Lap(
-    mode=context.mode,
+    mode=context.parser.mode,
     alignment=lap_alignment(context.func_name),
     body=require_function_arg(args, 0, context.func_name),
   )

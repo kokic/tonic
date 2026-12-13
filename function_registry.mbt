@@ -14,33 +14,29 @@ pub(all) enum ArgType {
 }
 
 ///|
-pub(all) struct FunctionContext {
+pub struct FunctionContext {
+  parser : Parser
   func_name : String
-  mode : Mode
   token : Token?
   break_on_token_text : String?
-  set_macro : (String, MacroDefinition?) -> Unit
-  report_nonstrict : (String, String) -> Unit raise ParseFailure
-  is_trusted : (TrustContext) -> Bool
-  parse_optional_size : () -> Measurement? raise ParseFailure
-  display_mode : Bool
-  use_strict_behavior : (String, String) -> Bool
-  current_color : () -> String? raise ParseFailure
-  in_left_right : () -> Bool
-  parse_expression : (Bool, String?) -> Array[ParseNode] raise ParseFailure
-  parse_math_mode : (String) -> Array[ParseNode] raise ParseFailure
-  parse_left_right : (String) -> ParseNode raise ParseFailure
-  pop_token : () -> Token raise ParseFailure
-  future_token : () -> Token raise ParseFailure
-  push_token : (Token) -> Unit
-  consume_spaces : () -> Unit raise ParseFailure
-  consume_macro_arg : () -> Array[Token] raise ParseFailure
-  expand_tokens : (Array[Token]) -> Array[Token] raise ParseFailure
-  get_macro : (String) -> MacroDefinition?
-  set_macro_definition : (String, MacroDefinition, Bool) -> Unit
-  is_expandable : (String) -> Bool
-  parse_prefixed_function : (String) -> ParseNode raise ParseFailure
-  parse_environment : (String) -> ParseNode raise ParseFailure
+}
+
+///|
+pub fn FunctionContext::report_nonstrict(
+  self : FunctionContext,
+  code : String,
+  message : String,
+) -> Unit raise ParseFailure {
+  self.parser.settings.report_nonstrict(code, message, self.token)
+}
+
+///|
+pub fn FunctionContext::use_strict_behavior(
+  self : FunctionContext,
+  code : String,
+  message : String,
+) -> Bool {
+  self.parser.settings.use_strict_behavior(code, message, self.token)
 }
 
 ///|
@@ -171,7 +167,7 @@ fn relax_handler(
   _args : Array[ParseNode],
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  Internal(mode=_context.mode)
+  Internal(mode=_context.parser.mode)
 }
 
 ///|
@@ -266,17 +262,4 @@ pub fn build_function_registry(
     registry.register(spec)
   }
   registry
-}
-
-///|
-fn build_builtin_function_registry() -> FunctionRegistry {
-  build_function_registry([])
-}
-
-///|
-let builtin_function_registry : FunctionRegistry = build_builtin_function_registry()
-
-///|
-fn lookup_function(name : String) -> FunctionSpec? {
-  builtin_function_registry.get(name)
 }

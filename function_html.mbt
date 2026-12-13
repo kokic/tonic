@@ -39,7 +39,7 @@ fn html_handler(
       message="Expected raw argument for \{context.func_name}",
     )
   }
-  (context.report_nonstrict)(
+  context.report_nonstrict(
     "htmlExtension", "HTML extension is disabled on strict mode",
   )
   let attributes : Map[String, String] = Map([])
@@ -66,9 +66,9 @@ fn html_handler(
     _ => raise InternalInvariant(message="Unrecognized html command")
   }
   let body = ord_argument(require_function_arg(args, 1, context.func_name))
-  if (context.is_trusted)(trust_context) {
-    Html(mode=context.mode, attributes~, body~)
+  if context.parser.is_trusted(trust_context) {
+    Html(mode=context.parser.mode, attributes~, body~)
   } else {
-    OrdGroup(mode=context.mode, loc=None, body~, semisimple=false)
+    OrdGroup(mode=context.parser.mode, loc=None, body~, semisimple=false)
   }
 }

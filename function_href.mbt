@@ -40,8 +40,10 @@ fn href_handler(
 ) -> ParseNode raise ParseFailure {
   let href = href_argument(args, 0, context.func_name)
   let body = require_function_arg(args, 1, context.func_name)
-  if (context.is_trusted)(UrlTrust(command="\\href", url=href, protocol=None)) {
-    Href(mode=context.mode, href~, body=ord_argument(body))
+  if context.parser.is_trusted(
+      UrlTrust(command="\\href", url=href, protocol=None),
+    ) {
+    Href(mode=context.parser.mode, href~, body=ord_argument(body))
   } else {
     body
   }
@@ -67,9 +69,15 @@ fn url_handler(
         },
       )
     })
-  let body = ParseNode::Text(mode=context.mode, font="\\texttt", body=chars)
-  if (context.is_trusted)(UrlTrust(command="\\url", url=href, protocol=None)) {
-    Href(mode=context.mode, href~, body=ord_argument(body))
+  let body = ParseNode::Text(
+    mode=context.parser.mode,
+    font="\\texttt",
+    body=chars,
+  )
+  if context.parser.is_trusted(
+      UrlTrust(command="\\url", url=href, protocol=None),
+    ) {
+    Href(mode=context.parser.mode, href~, body=ord_argument(body))
   } else {
     body
   }

@@ -16,7 +16,7 @@ fn html_mathml_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   HtmlMathML(
-    mode=context.mode,
+    mode=context.parser.mode,
     html=ord_argument(require_function_arg(args, 0, context.func_name)),
     mathml=ord_argument(require_function_arg(args, 1, context.func_name)),
   )

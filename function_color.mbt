@@ -36,7 +36,7 @@ fn textcolor_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   Color(
-    mode=context.mode,
+    mode=context.parser.mode,
     color=require_color_argument(args, context.func_name),
     body=ord_argument(require_function_arg(args, 1, context.func_name)),
   )
@@ -60,10 +60,16 @@ fn color_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   let color = require_color_argument(args, context.func_name)
-  (context.set_macro)("\\current@color", Some(MacroDefinition::text(color)))
+  context.parser.set_macro(
+    "\\current@color",
+    Some(MacroDefinition::text(color)),
+  )
   Color(
-    mode=context.mode,
+    mode=context.parser.mode,
     color~,
-    body=(context.parse_expression)(true, context.break_on_token_text),
+    body=context.parser.parse_expression(
+      break_on_infix=true,
+      break_on_token_text?=context.break_on_token_text,
+    ),
   )
 }

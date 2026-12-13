@@ -4,7 +4,14 @@ fn is_ascii_digit_code_unit(code : UInt16) -> Bool {
 }
 
 ///|
-fn size_scan_candidate(text : String) -> Bool {
+priv enum SizePrefix {
+  Incomplete
+  Complete
+  Invalid
+}
+
+///|
+fn size_scan_candidate(text : String) -> SizePrefix {
   // Mirrors KaTeX's anchored regex for every intermediate token prefix.
   let len = text.length()
   let mut index = 0
@@ -12,7 +19,7 @@ fn size_scan_candidate(text : String) -> Bool {
     index = index + 1
   }
   index = text[index:].trim_start(chars=" ").start_offset()
-  guard index < len else { true }
+  guard index < len else { Incomplete }
   if is_ascii_digit_code_unit(text[index]) {
     while index < len && is_ascii_digit_code_unit(text[index]) {
       index = index + 1
@@ -29,40 +36,48 @@ fn size_scan_candidate(text : String) -> Bool {
       index = index + 1
     }
   } else {
-    return false
+    return Invalid
   }
   index = text[index:].trim_start(chars=" ").start_offset()
   let unit_start = index
   while index < len && text[index] >= 'a' && text[index] <= 'z' {
     index = index + 1
   }
-  guard index - unit_start <= 2 else { false }
-  index = text[index:].trim_start(chars=" ").start_offset()
-  index == len
+  let letters = index - unit_start
+  guard letters <= 2 && text[index:].trim_start(chars=" ").is_empty() else {
+    Invalid
+  }
+  if letters == 2 {
+    Complete
+  } else {
+    Incomplete
+  }
 }
 
 ///|
 fn Parser::parse_size_regex_group(self : Parser) -> Token raise ParseFailure {
-  let first_token = self.fetch()
-  let mut last_token = first_token
-  let builder = StringBuilder()
+  let first_token = self.peek()
+  let mut text = ""
   for ;; {
-    let token = self.fetch()
-    guard token.text != "EOF" else { break }
-    let candidate = builder.to_string() + token.text
-    guard size_scan_candidate(candidate) else { break }
-    builder.write_string(token.text)
-    last_token = token
-    self.consume()
+    let token = self.peek()
+    let candidate = text + token.text
+    match size_scan_candidate(candidate) {
+      Invalid =>
+        raise InvalidArgument(
+          message="Invalid size: '\{if text.is_empty() { token.text } else { text }}'",
+          loc=first_token.loc,
+        )
+      Incomplete => {
+        self.consume()
+        text = candidate
+      }
+      Complete => {
+        // The next argument may be raw; do not expand its first token.
+        self.consume()
+        break first_token.range(token, candidate)
+      }
+    }
   }
-  let text = builder.to_string()
-  guard !text.is_empty() else {
-    raise InvalidArgument(
-      message="Invalid size: '\{first_token.text}'",
-      loc=first_token.loc,
-    )
-  }
-  first_token.range(last_token, text)
 }
 
 ///|
@@ -147,12 +162,23 @@ fn valid_size_unit(unit : String) -> Bool {
 }
 
 ///|
+pub fn Parser::parse_optional_size(
+  self : Parser,
+) -> Measurement? raise ParseFailure {
+  guard self.peek_raw().text == "[" else { return None }
+  match self.parse_size_group(true) {
+    Some(Size(value~, ..)) => Some(value)
+    _ => raise InternalInvariant(message="Expected optional size")
+  }
+}
+
+///|
 fn Parser::parse_size_group(
   self : Parser,
   optional : Bool,
 ) -> ParseNode? raise ParseFailure {
-  self.gullet.consume_spaces()
-  let parsed = if !optional && self.gullet.future().text != "{" {
+  self.consume_spaces_raw()
+  let parsed = if !optional && self.peek_raw().text != "{" {
     Some(self.parse_size_regex_group())
   } else {
     self.parse_string_group(optional)

@@ -1,7 +1,7 @@
 ///|
-priv struct Parser {
+struct Parser {
   mut mode : Mode
-  gullet : MacroExpander
+  gullet : MacroContext
   settings : Settings
   function_registry : FunctionRegistry
   environment_registry : EnvironmentRegistry
@@ -25,29 +25,7 @@ fn Parser::make(
   let registry = build_function_registry(extra_specs)
   {
     mode: Math,
-    gullet: MacroExpander::make(
-      input,
-      settings,
-      report_nonstrict=(error_code, error_message) => {
-        settings.report_nonstrict(error_code, error_message, None)
-      },
-      command_status=name => {
-        match registry.get(name) {
-          Some(spec) =>
-            if spec.is_expandable() {
-              ExternalExpandable
-            } else {
-              ExternalUnexpandable
-            }
-          None =>
-            if is_registered_symbol(name) {
-              ExternalUnexpandable
-            } else {
-              ExternalUndefined
-            }
-        }
-      },
-    ),
+    gullet: MacroContext::make(input, settings, registry),
     settings,
     function_registry: registry,
     environment_registry: build_environment_registry(extra_env_specs),
@@ -85,7 +63,23 @@ pub fn parse(
 }
 
 ///|
-fn Parser::fetch(self : Parser) -> Token raise ParseFailure {
+pub fn Parser::mode(self : Parser) -> Mode {
+  self.mode
+}
+
+///|
+pub fn Parser::settings(self : Parser) -> Settings {
+  self.settings
+}
+
+///|
+pub fn Parser::is_trusted(self : Parser, context : TrustContext) -> Bool {
+  self.settings.is_trusted(context)
+}
+
+///|
+/// Expands macros once for this position. `next` consumes the cached result.
+pub fn Parser::peek(self : Parser) -> Token raise ParseFailure {
   match self.next_token {
     Some(token) => token
     None => {
@@ -102,12 +96,90 @@ fn Parser::consume(self : Parser) -> Unit {
 }
 
 ///|
-fn Parser::expect(
+pub fn Parser::next(self : Parser) -> Token raise ParseFailure {
+  let token = self.peek()
+  self.consume()
+  token
+}
+
+///|
+/// The expander has already advanced past a cached token. Raw access here
+/// would skip it, and pushing it back could expand it twice.
+fn Parser::raw(self : Parser) -> MacroContext raise ParseFailure {
+  if self.next_token is Some(token) {
+    raise InvalidArgument(
+      message="Consume the expanded lookahead with next() before raw token access",
+      loc=token.loc,
+    )
+  }
+  self.gullet
+}
+
+///|
+pub fn Parser::peek_raw(self : Parser) -> Token raise ParseFailure {
+  self.raw().peek_raw()
+}
+
+///|
+pub fn Parser::next_raw(self : Parser) -> Token raise ParseFailure {
+  self.raw().next_raw()
+}
+
+///|
+pub fn Parser::push_raw(
+  self : Parser,
+  token : Token,
+) -> Unit raise ParseFailure {
+  self.raw().push_raw(token)
+}
+
+///|
+pub fn Parser::consume_spaces_raw(self : Parser) -> Unit raise ParseFailure {
+  self.raw().consume_spaces_raw()
+}
+
+///|
+pub fn Parser::consume_macro_arg(
+  self : Parser,
+) -> Array[Token] raise ParseFailure {
+  self.raw().consume_macro_arg()
+}
+
+///|
+pub fn Parser::expand_tokens(
+  self : Parser,
+  tokens : Array[Token],
+) -> Array[Token] raise ParseFailure {
+  self.gullet.expand_tokens(tokens)
+}
+
+///|
+pub fn Parser::get_macro(self : Parser, name : String) -> MacroDefinition? {
+  self.gullet.get_macro(name)
+}
+
+///|
+pub fn Parser::set_macro(
+  self : Parser,
+  name : String,
+  definition : MacroDefinition?,
+  global~ : Bool = false,
+) -> Unit {
+  self.gullet.macros.set(name, definition, global~)
+}
+
+///|
+pub fn Parser::is_expandable(self : Parser, name : String) -> Bool {
+  self.gullet.is_expandable(name)
+}
+
+///|
+pub fn Parser::expect(
   self : Parser,
   text : String,
   consume~ : Bool = true,
 ) -> Unit raise ParseFailure {
-  let token = self.fetch()
+  let token = self.peek()
   guard token.text == text else {
     raise ExpectedToken(expected=text, actual=Diagnostic::from_token(token))
   }
@@ -133,15 +205,8 @@ fn Parser::parse(self : Parser) -> Array[ParseNode] raise ParseFailure {
       self.persist_user_macros()
     }
   }
-  let body = {
-    errdefer (if !self.settings.global_group { self.gullet.end_group() })
-    let body = self.parse_expression(false, None)
-    self.expect("EOF")
-    body
-  }
-  if !self.settings.global_group {
-    self.gullet.end_group()
-  }
+  let body = self.parse_expression()
+  self.expect("EOF")
   body
 }
 
@@ -149,14 +214,11 @@ fn Parser::parse(self : Parser) -> Array[ParseNode] raise ParseFailure {
 /// Copies the macros defined during parsing back into the caller's macro
 /// store, so `\newcommand` in a `global_group` parse survives the parse.
 fn Parser::persist_user_macros(self : Parser) -> Unit {
-  match self.settings.macro_store {
-    Some(macros) => {
-      let user_entries = self.gullet.macros.get_user_entries()
-      for name, definition in user_entries {
-        macros.0[name] = definition
-      }
+  guard self.settings.macro_store is Some(macros) else { return }
+  for name, definition in self.gullet.macros.current {
+    if !builtin_static_macro_definitions.contains(name) {
+      macros.0[name] = definition
     }
-    None => ()
   }
 }
 
@@ -167,35 +229,35 @@ fn Parser::subparse(
 ) -> Array[ParseNode] raise ParseFailure {
   let old_token = self.next_token
   self.consume()
-  self.gullet.push_token(Token::make("}"))
+  self.gullet.push_raw(Token::make("}"))
   self.gullet.push_tokens(tokens)
   defer {
     self.next_token = old_token
   }
-  let body = self.parse_expression(false, Some("}"))
+  let body = self.parse_expression(break_on_token_text="}")
   self.expect("}")
   body
 }
 
 ///|
-fn Parser::parse_math_mode(
+pub fn Parser::parse_math_mode(
   self : Parser,
   close : String,
 ) -> Array[ParseNode] raise ParseFailure {
   let outer_mode = self.mode
   self.switch_mode(Math)
   defer self.switch_mode(outer_mode)
-  let body = self.parse_expression(false, Some(close))
+  let body = self.parse_expression(break_on_token_text=close)
   self.expect(close)
   body
 }
 
 ///|
-fn Parser::current_color(self : Parser) -> String? raise ParseFailure {
+pub fn Parser::current_color(self : Parser) -> String? raise ParseFailure {
   match self.gullet.macros.get("\\current@color") {
     None => None
     Some(Text(color)) => Some(color)
-    Some(Expansion(_)) =>
+    Some(Expansion(_) | Dynamic(_)) =>
       raise InvalidArgument(
         message="\\current@color set to non-string in \\right",
         loc=None,
@@ -204,7 +266,12 @@ fn Parser::current_color(self : Parser) -> String? raise ParseFailure {
 }
 
 ///|
-fn Parser::parse_left_right(
+pub fn Parser::in_left_right(self : Parser) -> Bool {
+  self.leftright_depth > 0
+}
+
+///|
+pub fn Parser::parse_left_right(
   self : Parser,
   left : String,
 ) -> ParseNode raise ParseFailure {
@@ -212,7 +279,7 @@ fn Parser::parse_left_right(
   defer {
     self.leftright_depth = self.leftright_depth - 1
   }
-  let body = self.parse_expression(false, None)
+  let body = self.parse_expression()
   self.expect("\\right", consume=false)
   guard self.parse_function(None, None)
     is Some(EmitAtom(LeftRightRight(delim=right, color~, ..))) else {
@@ -224,17 +291,19 @@ fn Parser::parse_left_right(
 }
 
 ///|
-fn Parser::parse_expression(
+/// Leaves the terminating token in lookahead. In an environment handler,
+/// leave `\end` there for the parser to match against the opening name.
+pub fn Parser::parse_expression(
   self : Parser,
-  break_on_infix : Bool,
-  break_on_token_text : String?,
+  break_on_infix~ : Bool = false,
+  break_on_token_text? : String,
 ) -> Array[ParseNode] raise ParseFailure {
   let body : Array[ParseNode] = []
   for ;; {
     if self.mode == Math {
       self.consume_spaces()
     }
-    let token = self.fetch()
+    let token = self.peek()
     if self.should_break_expression(
         token.text,
         break_on_infix,
@@ -295,9 +364,9 @@ fn is_end_of_expression(text : String) -> Bool {
 }
 
 ///|
-fn Parser::consume_spaces(self : Parser) -> Unit raise ParseFailure {
+pub fn Parser::consume_spaces(self : Parser) -> Unit raise ParseFailure {
   for ;; {
-    guard self.fetch().text == " " else { break }
+    guard self.peek().text == " " else { break }
     self.consume()
   }
 }
@@ -326,7 +395,7 @@ fn Parser::parse_scripts(
   let mut sub : ParseNode? = None
   for ;; {
     self.consume_spaces()
-    let token = self.fetch()
+    let token = self.peek()
     if token.text == "\\limits" || token.text == "\\nolimits" {
       base = set_limits(base, token.text == "\\limits", token.loc)
       self.consume()
@@ -415,12 +484,12 @@ fn set_limits(
 /// script) and returns them as a single `OrdGroup` superscript.
 fn Parser::parse_prime_run(self : Parser) -> ParseNode raise ParseFailure {
   let primes : Array[ParseNode] = []
-  while self.fetch().text == "'" {
-    let prime_token = self.fetch()
+  while self.peek().text == "'" {
+    let prime_token = self.peek()
     primes.push(TextOrd(mode=self.mode, loc=prime_token.loc, text="\\prime"))
     self.consume()
   }
-  if self.fetch().text == "^" {
+  if self.peek().text == "^" {
     primes.push(self.handle_sup_subscript("superscript"))
   }
   OrdGroup(mode=self.mode, loc=None, body=primes, semisimple=false)
@@ -435,17 +504,14 @@ fn Parser::consume_unicode_script_run(
   let tokens : Array[Token] = [Token::make(first.replacement)]
   self.consume()
   for ;; {
-    let next = self.fetch()
+    let next = self.peek()
     match lookup_unicode_script(next.text) {
       Some(script) if (script.kind is UnicodeSubscript) == is_subscript => {
         tokens.push(Token::make(script.replacement))
         self.consume()
         continue
       }
-      _ => {
-        tokens.rev_in_place()
-        break (is_subscript, tokens)
-      }
+      _ => break (is_subscript, tokens)
     }
   }
 }
@@ -468,7 +534,7 @@ fn Parser::handle_sup_subscript(
   self : Parser,
   name : String,
 ) -> ParseNode raise ParseFailure {
-  let token = self.fetch()
+  let token = self.peek()
   self.consume()
   self.consume_spaces()
   for ;; {
@@ -486,7 +552,7 @@ fn Parser::parse_group(
   name : String,
   break_on_token_text : String?,
 ) -> AtomResult? raise ParseFailure {
-  let first_token = self.fetch()
+  let first_token = self.peek()
   let text = first_token.text
   if text == "{" || text == "\\begingroup" {
     Some(EmitAtom(self.parse_group_body(first_token, text)))
@@ -513,10 +579,10 @@ fn Parser::parse_group_body(
   self.consume()
   let group_end = if text == "{" { "}" } else { "\\endgroup" }
   self.gullet.begin_group()
-  let body = self.parse_expression(false, Some(group_end))
-  let last = self.fetch()
+  defer self.gullet.end_group()
+  let body = self.parse_expression(break_on_token_text=group_end)
+  let last = self.peek()
   self.expect(group_end)
-  self.gullet.end_group()
   let loc = if first_token.loc is Some(start_loc) && last.loc is Some(end_loc) {
     Some(SourceLocation::range(start_loc, end_loc))
   } else {
@@ -554,7 +620,7 @@ fn Parser::parse_function(
   break_on_token_text : String?,
   name : String?,
 ) -> AtomResult? raise ParseFailure {
-  let token = self.fetch()
+  let token = self.peek()
   match self.function_registry.get(token.text) {
     None => None
     Some(func_data) => {
@@ -607,67 +673,29 @@ fn Parser::call_function(
   break_on_token_text : String?,
 ) -> ParseNode raise ParseFailure {
   let context : FunctionContext = {
+    parser: self,
     func_name,
-    mode: self.mode,
     token,
     break_on_token_text,
-    set_macro: (name, definition) => self.gullet.macros.set(name, definition),
-    report_nonstrict: (error_code, error_message) => {
-      self.settings.report_nonstrict(error_code, error_message, token)
-    },
-    is_trusted: context => self.settings.is_trusted(context),
-    parse_optional_size: () => {
-      if self.gullet.future().text != "[" {
-        None
-      } else {
-        match self.parse_size_group(true) {
-          Some(Size(value~, ..)) => Some(value)
-          _ => raise InternalInvariant(message="Expected optional size")
-        }
-      }
-    },
-    display_mode: self.settings.display_mode,
-    use_strict_behavior: (error_code, error_message) => {
-      self.settings.use_strict_behavior(error_code, error_message, token)
-    },
-    current_color: () => self.current_color(),
-    in_left_right: () => self.leftright_depth > 0,
-    parse_expression: (break_on_infix, break_on_token_text) => {
-      self.parse_expression(break_on_infix, break_on_token_text)
-    },
-    parse_math_mode: close => self.parse_math_mode(close),
-    parse_left_right: left => self.parse_left_right(left),
-    pop_token: () => self.gullet.pop_token(),
-    future_token: () => self.gullet.future(),
-    push_token: value => self.gullet.push_token(value),
-    consume_spaces: () => self.gullet.consume_spaces(),
-    consume_macro_arg: () => self.gullet.consume_arg(None).tokens,
-    expand_tokens: values => self.gullet.expand_tokens(values),
-    get_macro: name => self.gullet.macros.get(name),
-    set_macro_definition: (name, definition, global) => {
-      self.gullet.macros.set(name, Some(definition), global~)
-    },
-    is_expandable: name => self.gullet.is_expandable(name),
-    parse_prefixed_function: name => self.parse_prefixed_function(name),
-    parse_environment: name => self.parse_environment(name),
   }
-  guard self.function_registry.get(func_name) is Some(spec) else {
-    raise MissingFunctionHandler(func_name~, loc=None)
-  }
-  guard spec.handler is Some(handler) else {
+  guard self.function_registry.get(func_name)
+    is Some({ handler: Some(handler), .. }) else {
     raise MissingFunctionHandler(func_name~, loc=None)
   }
   handler(context, args, opt_args)
 }
 
 ///|
-fn Parser::parse_environment(
+pub fn Parser::parse_environment(
   self : Parser,
   name : String,
 ) -> ParseNode raise ParseFailure {
   guard self.environment_registry.get(name) is Some(spec) else {
     raise InvalidArgument(message="No such environment: \{name}", loc=None)
   }
+  let gullet = self.raw()
+  gullet.begin_group()
+  defer gullet.end_group()
   let arguments = FunctionSpec::make(
     [],
     spec.num_args,
@@ -675,15 +703,7 @@ fn Parser::parse_environment(
     arg_types=spec.arg_types,
   )
   let (args, opt_args) = self.parse_arguments("\\begin{\{name}}", arguments)
-  let context : EnvironmentContext = {
-    mode: self.mode,
-    display_mode: self.settings.display_mode,
-    leqno: self.settings.leqno,
-    env_name: name,
-    parse_array: options => self.parse_array_environment(options),
-    parse_matrix_alignment: () => self.parse_matrix_alignment(),
-    parse_cd: () => self.parse_cd_environment(),
-  }
+  let context : EnvironmentContext = { parser: self, env_name: name, }
   let result = (spec.handler)(context, args, opt_args)
   self.expect("\\end", consume=false)
   match self.parse_function(None, None) {
@@ -699,12 +719,14 @@ fn Parser::parse_environment(
 }
 
 ///|
-fn Parser::parse_matrix_alignment(self : Parser) -> String? raise ParseFailure {
+pub fn Parser::parse_matrix_alignment(
+  self : Parser,
+) -> String? raise ParseFailure {
   self.consume_spaces()
-  guard self.fetch().text == "[" else { None }
+  guard self.peek().text == "[" else { None }
   self.consume()
   self.consume_spaces()
-  let token = self.fetch()
+  let token = self.peek()
   guard token.text == "l" || token.text == "c" || token.text == "r" else {
     raise InvalidArgument(message="Expected l or c or r", loc=token.loc)
   }
@@ -715,11 +737,11 @@ fn Parser::parse_matrix_alignment(self : Parser) -> String? raise ParseFailure {
 }
 
 ///|
-fn Parser::parse_prefixed_function(
+pub fn Parser::parse_prefixed_function(
   self : Parser,
   name : String,
 ) -> ParseNode raise ParseFailure {
-  self.gullet.push_token(Token::make(name))
+  self.push_raw(Token::make(name))
   guard self.parse_function(None, None) is Some(EmitAtom(node)) else {
     raise InternalInvariant(message="Expected function after macro prefix")
   }
@@ -731,7 +753,7 @@ fn Parser::parse_prefixed_function(
 /// braces, `&`, EOF) are not symbols, verb tokens are parsed as `Verb` nodes,
 /// and everything else goes through `parse_symbol_text`.
 fn Parser::parse_symbol(self : Parser) -> ParseNode? raise ParseFailure {
-  let token = self.fetch()
+  let token = self.peek()
   let original_text = token.text
   if original_text == "EOF" ||
     original_text == "^" ||

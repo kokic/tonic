@@ -38,7 +38,7 @@ fn smash_handler(
 ) -> ParseNode raise ParseFailure {
   let (smash_height, smash_depth) = smash_flags(opt_args.get(0).unwrap_or(None))
   Smash(
-    mode=context.mode,
+    mode=context.parser.mode,
     body=require_function_arg(args, 0, context.func_name),
     smash_height~,
     smash_depth~,

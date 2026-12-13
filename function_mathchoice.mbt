@@ -15,7 +15,7 @@ fn mathchoice_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   MathChoice(
-    mode=context.mode,
+    mode=context.parser.mode,
     display=ord_argument(require_function_arg(args, 0, context.func_name)),
     text=ord_argument(require_function_arg(args, 1, context.func_name)),
     script=ord_argument(require_function_arg(args, 2, context.func_name)),

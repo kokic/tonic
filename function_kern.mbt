@@ -36,22 +36,22 @@ fn kern_handler(
   let uses_mu = dimension.unit == "mu"
   if is_math_spacing_function(context.func_name) {
     if !uses_mu {
-      (context.report_nonstrict)(
+      context.report_nonstrict(
         "mathVsTextUnits",
         "LaTeX's \{context.func_name} supports only mu units, not \{dimension.unit} units",
       )
     }
-    if context.mode != Math {
-      (context.report_nonstrict)(
+    if context.parser.mode != Math {
+      context.report_nonstrict(
         "mathVsTextUnits",
         "LaTeX's \{context.func_name} works only in math mode",
       )
     }
   } else if uses_mu {
-    (context.report_nonstrict)(
+    context.report_nonstrict(
       "mathVsTextUnits",
       "LaTeX's \{context.func_name} doesn't support mu units",
     )
   }
-  Kern(mode=context.mode, dimension~)
+  Kern(mode=context.parser.mode, dimension~)
 }

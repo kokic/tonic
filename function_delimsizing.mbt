@@ -139,7 +139,7 @@ fn delim_sizing_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   DelimSizing(
-    mode=context.mode,
+    mode=context.parser.mode,
     size=delimiter_size(context.func_name),
     mclass=delimiter_mclass(context.func_name),
     delim=checked_delimiter(
@@ -167,12 +167,12 @@ fn left_right_closing_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   LeftRightRight(
-    mode=context.mode,
+    mode=context.parser.mode,
     delim=checked_delimiter(
       require_function_arg(args, 0, context.func_name),
       context.func_name,
     ),
-    color=(context.current_color)(),
+    color=context.parser.current_color(),
   )
 }
 
@@ -193,7 +193,7 @@ fn left_right_handler(
   args : Array[ParseNode],
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  (context.parse_left_right)(
+  context.parser.parse_left_right(
     checked_delimiter(
       require_function_arg(args, 0, context.func_name),
       context.func_name,
@@ -222,8 +222,8 @@ fn middle_handler(
     require_function_arg(args, 0, context.func_name),
     context.func_name,
   )
-  guard (context.in_left_right)() else {
+  guard context.parser.in_left_right() else {
     raise InvalidArgument(message="\\middle without preceding \\left", loc=None)
   }
-  Middle(mode=context.mode, delim~)
+  Middle(mode=context.parser.mode, delim~)
 }

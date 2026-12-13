@@ -17,7 +17,7 @@ fn hbox_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   HBox(
-    mode=context.mode,
+    mode=context.parser.mode,
     body=ord_argument(require_function_arg(args, 0, context.func_name)),
   )
 }

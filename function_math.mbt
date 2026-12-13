@@ -17,10 +17,10 @@ fn math_mode_handler(
 ) -> ParseNode raise ParseFailure {
   let close = if context.func_name == "\\(" { "\\)" } else { "$" }
   Styling(
-    mode=context.mode,
+    mode=context.parser.mode,
     style=TextStyle,
     reset_font=true,
-    body=(context.parse_math_mode)(close),
+    body=context.parser.parse_math_mode(close),
   )
 }
 

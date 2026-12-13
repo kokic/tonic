@@ -38,7 +38,7 @@ fn accent_handler(
 ) -> ParseNode raise ParseFailure {
   let is_stretchy = !is_non_stretchy_accent(context.func_name)
   Accent(
-    mode=context.mode,
+    mode=context.parser.mode,
     loc=None,
     label=context.func_name,
     is_stretchy~,
@@ -70,14 +70,14 @@ fn text_accent_handler(
   args : Array[ParseNode],
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  let mode = if context.mode == Math {
-    (context.report_nonstrict)(
+  let mode = if context.parser.mode == Math {
+    context.report_nonstrict(
       "mathVsTextAccents",
       "LaTeX's accent \{context.func_name} works only in text mode",
     )
     Mode::Text
   } else {
-    context.mode
+    context.parser.mode
   }
   Accent(
     mode~,

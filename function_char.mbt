@@ -69,5 +69,9 @@ fn char_handler(
       message="Unable to convert validated character code",
     )
   }
-  TextOrd(mode=context.mode, loc=None, text=String::from_array([character]))
+  TextOrd(
+    mode=context.parser.mode,
+    loc=None,
+    text=String::from_array([character]),
+  )
 }

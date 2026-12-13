@@ -1,6 +1,7 @@
 ///|
 priv struct Namespace[V] {
   builtins : Map[String, V]
+  registered : Map[String, V]
   current : Map[String, V]
   undo_stack : Array[Map[String, V?]]
 }
@@ -8,9 +9,10 @@ priv struct Namespace[V] {
 ///|
 fn[V] Namespace::make(
   builtins : Map[String, V],
+  registered : Map[String, V],
   initial : Map[String, V],
 ) -> Namespace[V] {
-  { builtins, current: initial, undo_stack: [], }
+  { builtins, registered, current: initial, undo_stack: [], }
 }
 
 ///|
@@ -52,36 +54,24 @@ fn[V] Namespace::end_groups(self : Namespace[V]) -> Unit {
 
 ///|
 fn[V] Namespace::has(self : Namespace[V], key : String) -> Bool {
-  self.current.contains(key) || self.builtins.contains(key)
+  self.get(key) is Some(_)
 }
 
 ///|
 fn[V] Namespace::get(self : Namespace[V], key : String) -> V? {
   match self.current.get(key) {
     Some(value) => Some(value)
-    None => self.builtins.get(key)
+    None =>
+      match self.registered.get(key) {
+        Some(value) => Some(value)
+        None => self.builtins.get(key)
+      }
   }
 }
 
 ///|
 fn[V] Namespace::get_current(self : Namespace[V], key : String) -> V? {
   self.current.get(key)
-}
-
-///|
-fn[V] Namespace::get_builtin(self : Namespace[V], key : String) -> V? {
-  self.builtins.get(key)
-}
-
-///|
-fn[V] Namespace::get_user_entries(self : Namespace[V]) -> Map[String, V] {
-  let result : Map[String, V] = Map([])
-  for key, value in self.current {
-    if !self.builtins.contains(key) {
-      result[key] = value
-    }
-  }
-  result
 }
 
 ///|

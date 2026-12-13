@@ -2,7 +2,7 @@
 fn Parser::switch_mode(self : Parser, mode : Mode) -> Unit {
   guard self.mode != mode else { () }
   self.mode = mode
-  self.gullet.switch_mode(mode)
+  self.gullet.mode = mode
 }
 
 ///|
@@ -101,7 +101,7 @@ fn Parser::parse_primitive_group(
     )
   }
   guard self.parse_group(name, None) is Some(EmitAtom(group)) else {
-    let token = self.fetch()
+    let token = self.peek()
     raise InvalidArgument(message="Expected group as \{name}", loc=token.loc)
   }
   Some(group)
@@ -113,7 +113,7 @@ fn Parser::parse_argument_group(
   optional : Bool,
   mode : Mode?,
 ) -> ParseNode? raise ParseFailure {
-  match self.gullet.scan_argument(optional) {
+  match self.raw().scan_argument(optional) {
     None => None
     Some(arg_token) => {
       let outer_mode = self.mode
@@ -122,14 +122,10 @@ fn Parser::parse_argument_group(
       }
       defer self.switch_mode(outer_mode)
       self.gullet.begin_group()
-      let group = {
-        errdefer self.gullet.end_group()
-        let body = self.parse_expression(false, Some("EOF"))
-        self.expect("EOF")
-        OrdGroup(mode=self.mode, loc=arg_token.loc, body~, semisimple=false)
-      }
-      self.gullet.end_group()
-      Some(group)
+      defer self.gullet.end_group()
+      let body = self.parse_expression(break_on_token_text="EOF")
+      self.expect("EOF")
+      Some(OrdGroup(mode=self.mode, loc=arg_token.loc, body~, semisimple=false))
     }
   }
 }

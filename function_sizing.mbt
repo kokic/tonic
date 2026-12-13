@@ -30,8 +30,10 @@ fn sizing_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   Sizing(
-    mode=context.mode,
+    mode=context.parser.mode,
     size=sizing_index(context.func_name),
-    body=(context.parse_expression)(false, context.break_on_token_text),
+    body=context.parser.parse_expression(
+      break_on_token_text?=context.break_on_token_text,
+    ),
   )
 }

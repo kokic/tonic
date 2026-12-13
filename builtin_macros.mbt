@@ -60,11 +60,6 @@ let builtin_dynamic_macro_definitions : Map[String, MacroHandler] = Map::from_ar
 )
 
 ///|
-fn builtin_dynamic_macros() -> Map[String, MacroHandler] {
-  builtin_dynamic_macro_definitions
-}
-
-///|
-fn token_expansion(tokens : Array[Token]) -> MacroReplacement {
-  ReplacementExpansion(MacroExpansion::make(tokens))
-}
+let builtin_macro_definitions : Map[String, MacroDefinition] = builtin_dynamic_macro_definitions
+  .map((_, handler) => MacroDefinition::Dynamic(handler))
+  .merge(builtin_static_macro_definitions)

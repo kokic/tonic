@@ -42,7 +42,7 @@ fn mclass_handler(
 ) -> ParseNode raise ParseFailure {
   let body = require_function_arg(args, 0, context.func_name)
   MClass(
-    mode=context.mode,
+    mode=context.parser.mode,
     mclass=command_mclass(context.func_name),
     body=ord_argument(body),
     is_character_box=is_character_box(body),
@@ -63,7 +63,7 @@ fn binrel_handler(
   let class_arg = require_function_arg(args, 0, context.func_name)
   let body = require_function_arg(args, 1, context.func_name)
   MClass(
-    mode=context.mode,
+    mode=context.parser.mode,
     mclass=binrel_class(class_arg),
     body=ord_argument(body),
     is_character_box=is_character_box(body),
@@ -106,7 +106,7 @@ fn stackrel_handler(
     SupSub(mode=shifted.mode(), base=Some(base), sup=Some(shifted), sub=None)
   }
   MClass(
-    mode=context.mode,
+    mode=context.parser.mode,
     mclass~,
     body=[stacked],
     is_character_box=is_character_box(stacked),

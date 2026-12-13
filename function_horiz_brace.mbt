@@ -26,7 +26,7 @@ fn horiz_brace_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   HorizBrace(
-    mode=context.mode,
+    mode=context.parser.mode,
     label=context.func_name,
     is_over=is_over_brace(context.func_name),
     base=require_function_arg(args, 0, context.func_name),

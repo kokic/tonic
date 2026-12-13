@@ -10,6 +10,7 @@ pub(all) struct MacroExpansion {
 pub(all) enum MacroDefinition {
   Text(String)
   Expansion(MacroExpansion)
+  Dynamic(MacroHandler)
 }
 
 ///|
@@ -24,7 +25,7 @@ fn MacroDefinition::expansion(expansion : MacroExpansion) -> MacroDefinition {
 }
 
 ///|
-fn MacroExpansion::make(
+pub fn MacroExpansion::make(
   tokens : Array[Token],
   num_args~ : Int32 = 0,
   delimiters? : Array[Array[String]],

@@ -12,7 +12,7 @@ fn cases_environment_handler(
   _ : Array[ParseNode],
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  let array = (context.parse_array)({
+  let array = context.parser.parse_array_environment({
     columns: Some(cases_columns()),
     array_stretch: Some(1.2),
     hskip_before_and_after: false,
@@ -32,7 +32,7 @@ fn cases_environment_handler(
   let right_brace = context.env_name == "rcases" ||
     context.env_name == "drcases"
   LeftRight(
-    mode=context.mode,
+    mode=context.parser.mode,
     body=[array],
     left=if right_brace { "." } else { "\\{" },
     right=if right_brace { "\\}" } else { "." },

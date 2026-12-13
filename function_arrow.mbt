@@ -22,7 +22,7 @@ fn x_arrow_handler(
   opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   XArrow(
-    mode=context.mode,
+    mode=context.parser.mode,
     label=context.func_name,
     body=require_function_arg(args, 0, context.func_name),
     below=opt_args.get(0).unwrap_or(None),

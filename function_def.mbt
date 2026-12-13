@@ -1,6 +1,6 @@
 ///|
 fn internal_node(context : FunctionContext) -> ParseNode {
-  Internal(mode=context.mode)
+  Internal(mode=context.parser.mode)
 }
 
 ///|
@@ -49,15 +49,15 @@ fn macro_prefix_handler(
   _ : Array[ParseNode],
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  (context.consume_spaces)()
-  let token = (context.pop_token)()
+  context.parser.consume_spaces_raw()
+  let token = context.parser.next_raw()
   guard prefixed_macro_name(context.func_name, token.text) is Some(name) else {
     raise InvalidArgument(
       message="Invalid token after macro prefix",
       loc=token.loc,
     )
   }
-  (context.parse_prefixed_function)(name)
+  context.parser.parse_prefixed_function(name)
 }
 
 ///|
@@ -77,19 +77,16 @@ fn definition_handler(
   _ : Array[ParseNode],
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  let name = check_control_sequence((context.pop_token)())
-  let (delimiters, count, insert) = scan_definition_parameters(context)
-  let tokens = expand_definition_body(
-    context,
-    (context.consume_macro_arg)(),
-    insert,
+  let name = check_control_sequence(context.parser.next_raw())
+  let (delimiters, count, insert) = scan_definition_parameters(context.parser)
+  let tokens = expand_definition_body(context, insert)
+  let definition = MacroDefinition::expansion(
+    MacroExpansion::make(tokens, num_args=count, delimiters~),
   )
-  (context.set_macro_definition)(
+  context.parser.set_macro(
     name,
-    MacroDefinition::expansion(
-      MacroExpansion::make(tokens, num_args=count, delimiters~),
-    ),
-    context.func_name == "\\gdef" || context.func_name == "\\xdef",
+    Some(definition),
+    global=context.func_name == "\\gdef" || context.func_name == "\\xdef",
   )
   internal_node(context)
 }
@@ -100,21 +97,21 @@ fn definition_handler(
 /// number of parameters, and the `{` token to insert before the body (for
 /// `\def\foo#{...}`).
 fn scan_definition_parameters(
-  context : FunctionContext,
+  parser : Parser,
 ) -> (Array[Array[String]], Int32, Token?) raise ParseFailure {
   let delimiters : Array[Array[String]] = [[]]
   let mut count = 0
   let mut insert : Token? = None
-  while (context.future_token)().text != "{" {
-    let token = (context.pop_token)()
+  while parser.peek_raw().text != "{" {
+    let token = parser.next_raw()
     if token.text == "#" {
-      if (context.future_token)().text == "{" {
-        let brace = (context.future_token)()
+      let next = parser.peek_raw()
+      if next.text == "{" {
         delimiters[count].push("{")
-        insert = Some(brace)
+        insert = Some(next)
         break
       }
-      let number = (context.pop_token)()
+      let number = parser.next_raw()
       guard is_definition_arg_number(number) else {
         raise InvalidArgument(
           message="Invalid argument number \"\{number.text}\"",
@@ -151,17 +148,14 @@ fn is_definition_arg_number(token : Token) -> Bool {
 /// and fully expands the body for `\edef`/`\xdef`.
 fn expand_definition_body(
   context : FunctionContext,
-  tokens : Array[Token],
   insert : Token?,
 ) -> Array[Token] raise ParseFailure {
-  let tokens = match insert {
-    Some(token) => [token] + tokens
-    None => tokens
+  let tokens = context.parser.consume_macro_arg()
+  if insert is Some(token) {
+    tokens.push(token)
   }
   if context.func_name == "\\edef" || context.func_name == "\\xdef" {
-    let expanded = (context.expand_tokens)(tokens)
-    expanded.rev_in_place()
-    expanded
+    context.parser.expand_tokens(tokens)
   } else {
     tokens
   }
@@ -179,12 +173,12 @@ fn let_spec() -> FunctionSpec {
 }
 
 ///|
-fn let_rhs(context : FunctionContext) -> Token raise ParseFailure {
-  let mut token = (context.pop_token)()
+fn let_rhs(parser : Parser) -> Token raise ParseFailure {
+  let mut token = parser.next_raw()
   if token.text == "=" {
-    token = (context.pop_token)()
+    token = parser.next_raw()
     if token.text == " " {
-      token = (context.pop_token)()
+      token = parser.next_raw()
     }
   }
   token
@@ -197,19 +191,17 @@ fn assign_let(
   token : Token,
   global : Bool,
 ) -> Unit {
-  let definition = match (context.get_macro)(token.text) {
+  let definition = match context.parser.get_macro(token.text) {
     Some(value) => value
-    None => {
-      token.noexpand = true
+    None =>
       MacroDefinition::expansion(
         MacroExpansion::make(
-          [token],
-          unexpandable=!(context.is_expandable)(token.text),
+          [{ ..token, noexpand: true, }],
+          unexpandable=!context.parser.is_expandable(token.text),
         ),
       )
-    }
   }
-  (context.set_macro_definition)(name, definition, global)
+  context.parser.set_macro(name, Some(definition), global~)
 }
 
 ///|
@@ -218,12 +210,13 @@ fn let_handler(
   _ : Array[ParseNode],
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  let name = check_control_sequence((context.pop_token)())
-  (context.consume_spaces)()
+  let parser = context.parser
+  let name = check_control_sequence(parser.next_raw())
+  parser.consume_spaces_raw()
   assign_let(
     context,
     name,
-    let_rhs(context),
+    let_rhs(parser),
     context.func_name == "\\\\globallet",
   )
   internal_node(context)
@@ -246,11 +239,12 @@ fn futurelet_handler(
   _ : Array[ParseNode],
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  let name = check_control_sequence((context.pop_token)())
-  let middle = (context.pop_token)()
-  let token = (context.pop_token)()
+  let parser = context.parser
+  let name = check_control_sequence(parser.next_raw())
+  let middle = parser.next_raw()
+  let token = parser.next_raw()
   assign_let(context, name, token, context.func_name == "\\\\globalfuture")
-  (context.push_token)(token)
-  (context.push_token)(middle)
+  parser.push_raw(token)
+  parser.push_raw(middle)
   internal_node(context)
 }

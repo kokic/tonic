@@ -79,7 +79,7 @@ fn space_after_dots(name : String) -> Bool {
 }
 
 ///|
-fn dots_macro(context : MacroExpander) -> MacroReplacement raise ParseFailure {
+fn dots_macro(context : MacroContext) -> MacroReplacement raise ParseFailure {
   let next = context.expand_after_future().text
   let result = match dots_by_token(next) {
     Some(value) => value
@@ -90,39 +90,39 @@ fn dots_macro(context : MacroExpander) -> MacroReplacement raise ParseFailure {
         None => "\\dotso"
       }
   }
-  ReplacementText(result)
+  Text(result)
 }
 
 ///|
 fn dots_other_macro(
-  context : MacroExpander,
+  context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
-  if space_after_dots(context.future().text) {
-    ReplacementText("\\ldots\\,")
+  if space_after_dots(context.peek_raw().text) {
+    Text("\\ldots\\,")
   } else {
-    ReplacementText("\\ldots")
+    Text("\\ldots")
   }
 }
 
 ///|
 fn dots_comma_macro(
-  context : MacroExpander,
+  context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
-  let next = context.future()
+  let next = context.peek_raw()
   if next.text != "," && space_after_dots(next.text) {
-    ReplacementText("\\ldots\\,")
+    Text("\\ldots\\,")
   } else {
-    ReplacementText("\\ldots")
+    Text("\\ldots")
   }
 }
 
 ///|
 fn centered_dots_macro(
-  context : MacroExpander,
+  context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
-  if space_after_dots(context.future().text) {
-    ReplacementText("\\@cdots\\,")
+  if space_after_dots(context.peek_raw().text) {
+    Text("\\@cdots\\,")
   } else {
-    ReplacementText("\\@cdots")
+    Text("\\@cdots")
   }
 }

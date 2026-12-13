@@ -28,8 +28,11 @@ fn styling_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   Styling(
-    mode=context.mode,
-    body=(context.parse_expression)(true, context.break_on_token_text),
+    mode=context.parser.mode,
+    body=context.parser.parse_expression(
+      break_on_infix=true,
+      break_on_token_text?=context.break_on_token_text,
+    ),
     style=style_level(context.func_name),
     reset_font=false,
   )

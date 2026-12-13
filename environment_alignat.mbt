@@ -34,7 +34,7 @@ fn alignat_environment_handler(
   args : Array[ParseNode],
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  if context.env_name != "alignedat" && !context.display_mode {
+  if context.env_name != "alignedat" && !context.parser.settings.display_mode {
     raise InvalidArgument(
       message="{\{context.env_name}} can be used only in display mode.",
       loc=None,
@@ -48,7 +48,7 @@ fn alignat_environment_handler(
     "alignat*" => Some(false)
     _ => None
   }
-  let array = (context.parse_array)({
+  let array = context.parser.parse_array_environment({
     columns: None,
     array_stretch: None,
     hskip_before_and_after: false,
@@ -57,7 +57,7 @@ fn alignat_environment_handler(
     single_row: false,
     empty_single_row: true,
     auto_tag,
-    leqno: context.leqno,
+    leqno: context.parser.settings.leqno,
     add_jot: true,
     column_separation_type: Some(AlignAtSeparation),
   })

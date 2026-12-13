@@ -127,7 +127,7 @@ fn standard_genfrac_handler(
 ) -> ParseNode raise ParseFailure {
   let config = standard_genfrac_config(context.func_name)
   let node = GenFrac(
-    mode=context.mode,
+    mode=context.parser.mode,
     numer=require_function_arg(args, 0, context.func_name),
     denom=require_function_arg(args, 1, context.func_name),
     continued=config.continued,
@@ -171,7 +171,7 @@ fn infix_genfrac_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   Infix(
-    mode=context.mode,
+    mode=context.parser.mode,
     replace_with=infix_replacement(context.func_name),
     size=None,
     loc=token_location(context.token),
@@ -244,7 +244,7 @@ fn general_genfrac_handler(
   let has_bar_line = is_blank || value.number > 0.0
   let bar_size = if is_blank { None } else { Some(value) }
   let node = GenFrac(
-    mode=context.mode,
+    mode=context.parser.mode,
     numer~,
     denom~,
     continued=false,
@@ -277,7 +277,7 @@ fn above_handler(
     raise InternalInvariant(message="\\above argument was not a size")
   }
   Infix(
-    mode=context.mode,
+    mode=context.parser.mode,
     replace_with="\\\\abovefrac",
     size=Some(value),
     loc=token_location(context.token),
@@ -307,7 +307,7 @@ fn abovefrac_handler(
     raise InternalInvariant(message="\\\\abovefrac expected an infix size")
   }
   GenFrac(
-    mode=context.mode,
+    mode=context.parser.mode,
     numer~,
     denom~,
     continued=false,

@@ -1,6 +1,6 @@
 name = "kokic/katex-parser"
 
-version = "0.7.5"
+version = "0.8.0"
 
 readme = "README.mbt.md"
 

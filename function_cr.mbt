@@ -9,9 +9,13 @@ fn cr_handler(
   _ : Array[ParseNode],
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  let new_line = !context.display_mode ||
-    !(context.use_strict_behavior)(
+  let new_line = !context.parser.settings.display_mode ||
+    !context.use_strict_behavior(
       "newLineInDisplayMode", "In LaTeX, \\\\ or \\newline does nothing in display mode",
     )
-  Cr(mode=context.mode, new_line~, size=(context.parse_optional_size)())
+  Cr(
+    mode=context.parser.mode,
+    new_line~,
+    size=context.parser.parse_optional_size(),
+  )
 }

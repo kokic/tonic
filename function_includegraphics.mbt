@@ -138,11 +138,11 @@ fn includegraphics_handler(
     )
   }
   let alt = if alt == "" { graphics_default_alt(src) } else { alt }
-  if (context.is_trusted)(
+  if context.parser.is_trusted(
       UrlTrust(command="\\includegraphics", url=src, protocol=None),
     ) {
     IncludeGraphics(
-      mode=context.mode,
+      mode=context.parser.mode,
       alt~,
       width~,
       height~,

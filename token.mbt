@@ -1,13 +1,13 @@
 ///|
 pub(all) struct Token {
-  mut text : String
+  text : String
   loc : SourceLocation?
-  mut noexpand : Bool
-  mut treat_as_relax : Bool
+  noexpand : Bool
+  treat_as_relax : Bool
 }
 
 ///|
-fn Token::make(text : String, loc? : SourceLocation) -> Token {
+pub fn Token::make(text : String, loc? : SourceLocation) -> Token {
   { text, loc, noexpand: false, treat_as_relax: false, }
 }
 

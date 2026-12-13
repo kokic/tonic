@@ -82,12 +82,12 @@ fn matrix_environment_handler(
     context.env_name
   }
   let requested_alignment = if starred {
-    (context.parse_matrix_alignment)()
+    context.parser.parse_matrix_alignment()
   } else {
     None
   }
   let alignment = requested_alignment.unwrap_or("c")
-  let array = (context.parse_array)({
+  let array = context.parser.parse_array_environment({
     columns: None,
     array_stretch: None,
     hskip_before_and_after: false,
@@ -110,7 +110,13 @@ fn matrix_environment_handler(
   }
   matrix_delimiters(base_name).map_or(array, value => {
     let (left, right) = value
-    LeftRight(mode=context.mode, body=[array], left~, right~, right_color=None)
+    LeftRight(
+      mode=context.parser.mode,
+      body=[array],
+      left~,
+      right~,
+      right_color=None,
+    )
   })
 }
 
@@ -120,7 +126,7 @@ fn smallmatrix_environment_handler(
   _ : Array[ParseNode],
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  let array = (context.parse_array)({
+  let array = context.parser.parse_array_environment({
     columns: None,
     array_stretch: Some(0.5),
     hskip_before_and_after: false,

@@ -612,8 +612,3 @@ let builtin_static_macro_definitions : Map[String, MacroDefinition] = Map::from_
     ("\\kaGreen", MacroDefinition::text("\\textcolor{##71B307}{#1}")),
   ],
 )
-
-///|
-fn builtin_static_macros() -> Map[String, MacroDefinition] {
-  builtin_static_macro_definitions
-}

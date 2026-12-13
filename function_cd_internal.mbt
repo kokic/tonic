@@ -10,7 +10,7 @@ fn cd_label_handler(
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   CdLabel(
-    mode=context.mode,
+    mode=context.parser.mode,
     side=if context.func_name == "\\\\cdleft" { "left" } else { "right" },
     label=require_function_arg(args, 0, context.func_name),
   )
@@ -28,7 +28,7 @@ fn cd_parent_handler(
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   CdParent(
-    mode=context.mode,
+    mode=context.parser.mode,
     fragment=require_function_arg(args, 0, context.func_name),
   )
 }

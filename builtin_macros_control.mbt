@@ -1,67 +1,60 @@
 ///|
 fn noexpand_macro(
-  context : MacroExpander,
+  context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
-  let token = context.pop_token()
+  let token = context.next_raw()
   if context.is_expandable(token.text) {
-    token.noexpand = true
-    token.treat_as_relax = true
+    Tokens([{ ..token, noexpand: true, treat_as_relax: true, }])
+  } else {
+    Tokens([token])
   }
-  token_expansion([token])
 }
 
 ///|
 fn expandafter_macro(
-  context : MacroExpander,
+  context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
-  let token = context.pop_token()
+  let token = context.next_raw()
   let _ = context.expand_once(expandable_only=true)
-  token_expansion([token])
+  Tokens([token])
 }
 
 ///|
 fn first_of_two_macro(
-  context : MacroExpander,
+  context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
-  guard context.consume_args(2, None).get(0) is Some(tokens) else {
-    raise InternalInvariant(message="Missing first macro argument")
-  }
-  token_expansion(tokens)
+  let first = context.consume_macro_arg()
+  let _ = context.consume_macro_arg()
+  Tokens(first)
 }
 
 ///|
 fn second_of_two_macro(
-  context : MacroExpander,
+  context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
-  guard context.consume_args(2, None).get(1) is Some(tokens) else {
-    raise InternalInvariant(message="Missing second macro argument")
-  }
-  token_expansion(tokens)
+  let _ = context.consume_macro_arg()
+  Tokens(context.consume_macro_arg())
 }
 
 ///|
 fn if_next_char_macro(
-  context : MacroExpander,
+  context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
   let args = context.consume_args(3, None)
-  context.consume_spaces()
-  let next = context.future()
+  context.consume_spaces_raw()
+  let next = context.peek_raw()
   let selected = if args[0].length() == 1 && args[0][0].text == next.text {
     args[1]
   } else {
     args[2]
   }
-  token_expansion(selected)
+  Tokens(selected)
 }
 
 ///|
 fn text_or_math_macro(
-  context : MacroExpander,
+  context : MacroContext,
 ) -> MacroReplacement raise ParseFailure {
   let args = context.consume_args(2, None)
-  if context.mode == Text {
-    token_expansion(args[0])
-  } else {
-    token_expansion(args[1])
-  }
+  Tokens(if context.mode == Text { args[0] } else { args[1] })
 }

@@ -31,9 +31,9 @@ fn environment_handler(
 ) -> ParseNode raise ParseFailure {
   let name = environment_name(require_function_arg(args, 0, context.func_name))
   if context.func_name == "\\begin" {
-    (context.parse_environment)(name)
+    context.parser.parse_environment(name)
   } else {
-    EnvironmentEnd(mode=context.mode, name~)
+    EnvironmentEnd(mode=context.parser.mode, name~)
   }
 }
 

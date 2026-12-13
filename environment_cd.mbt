@@ -163,73 +163,59 @@ fn cd_row(
 }
 
 ///|
-fn Parser::parse_cd_environment(self : Parser) -> ParseNode raise ParseFailure {
-  self.gullet.begin_group()
+pub fn Parser::parse_cd_environment(
+  self : Parser,
+) -> ParseNode raise ParseFailure {
   self.gullet.macros.set("\\cr", Some(MacroDefinition::text("\\\\\\relax")))
   self.gullet.begin_group()
-  let node = {
-    errdefer {
-      self.gullet.end_group() catch {
-        _ => ()
-      }
-      self.gullet.end_group() catch {
-        _ => ()
-      }
-    }
-    let parsed_rows : Array[Array[ParseNode]] = []
-    for ;; {
-      parsed_rows.push(self.parse_expression(false, Some("\\\\")))
-      self.gullet.end_group()
-      self.gullet.begin_group()
-      match self.fetch().text {
-        "&" | "\\\\" => self.consume()
-        "\\end" => {
-          if parsed_rows.last() is Some([]) {
-            let _ = parsed_rows.pop()
-          }
-          break
-        }
-        token =>
-          raise InvalidArgument(
-            message="Expected \\ or \\cr or \\end, got \{token}",
-            loc=None,
-          )
-      }
-    }
-    let body : Array[Array[ParseNode]] = []
-    for index, row in parsed_rows {
-      body.push(cd_row(row, index % 2 == 0))
-    }
-    // KaTeX parseCD always keeps the final structural empty row.
-    body.push([])
-    let count = body.get(0).map_or(0, row => row.length())
-    let columns = Array::make(
-      count,
-      AlignColumn(alignment="c", pre_gap=Some(0.25), post_gap=Some(0.25)),
-    )
-    let row_gap_count = body.length() + 1
-    let hlines_before_row = Array::makei(row_gap_count, _ => [])
-    Array(
-      mode=Math,
-      body~,
-      add_jot=true,
-      array_stretch=1.0,
-      columns=Some(columns),
-      row_gaps=[None],
-      hskip_before_and_after=false,
-      hlines_before_row~,
-      column_separation_type=Some(CdSeparation),
-      tags=None,
-      auto_tags=None,
-      leqno=false,
-    )
-  }
-  {
-    errdefer (self.gullet.end_group() catch { _ => () })
+  defer self.gullet.end_group()
+  let parsed_rows : Array[Array[ParseNode]] = []
+  for ;; {
+    parsed_rows.push(self.parse_expression(break_on_token_text="\\\\"))
     self.gullet.end_group()
+    self.gullet.begin_group()
+    match self.peek().text {
+      "&" | "\\\\" => self.consume()
+      "\\end" => {
+        if parsed_rows.last() is Some([]) {
+          let _ = parsed_rows.pop()
+        }
+        break
+      }
+      token =>
+        raise InvalidArgument(
+          message="Expected \\ or \\cr or \\end, got \{token}",
+          loc=None,
+        )
+    }
   }
-  self.gullet.end_group()
-  node
+  let body : Array[Array[ParseNode]] = []
+  for index, row in parsed_rows {
+    body.push(cd_row(row, index % 2 == 0))
+  }
+  // KaTeX parseCD always keeps the final structural empty row.
+  body.push([])
+  let count = body.get(0).map_or(0, row => row.length())
+  let columns = Array::make(
+    count,
+    AlignColumn(alignment="c", pre_gap=Some(0.25), post_gap=Some(0.25)),
+  )
+  let row_gap_count = body.length() + 1
+  let hlines_before_row = Array::makei(row_gap_count, _ => [])
+  Array(
+    mode=Math,
+    body~,
+    add_jot=true,
+    array_stretch=1.0,
+    columns=Some(columns),
+    row_gaps=[None],
+    hskip_before_and_after=false,
+    hlines_before_row~,
+    column_separation_type=Some(CdSeparation),
+    tags=None,
+    auto_tags=None,
+    leqno=false,
+  )
 }
 
 ///|
@@ -238,11 +224,11 @@ fn cd_environment_handler(
   _ : Array[ParseNode],
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  guard context.display_mode else {
+  guard context.parser.settings.display_mode else {
     raise InvalidArgument(
       message="{CD} can be used only in display mode.",
       loc=None,
     )
   }
-  (context.parse_cd)()
+  context.parser.parse_cd_environment()
 }

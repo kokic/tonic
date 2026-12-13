@@ -14,7 +14,7 @@ fn operatorname_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   OperatorName(
-    mode=context.mode,
+    mode=context.parser.mode,
     body=ord_argument(require_function_arg(args, 0, context.func_name)),
     always_handle_sup_sub=context.func_name == "\\operatornamewithlimits",
     limits=false,

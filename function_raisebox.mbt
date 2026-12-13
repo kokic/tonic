@@ -20,7 +20,7 @@ fn raisebox_handler(
     context.func_name,
   )
   RaiseBox(
-    mode=context.mode,
+    mode=context.parser.mode,
     dy=amount,
     body=require_function_arg(args, 1, context.func_name),
   )

@@ -24,7 +24,7 @@ fn subarray_environment_handler(
   args : Array[ParseNode],
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  (context.parse_array)({
+  context.parser.parse_array_environment({
     columns: Some(
       subarray_columns(require_function_arg(args, 0, "\\begin{subarray}")),
     ),

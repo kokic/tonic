@@ -10,5 +10,9 @@ fn pmb_handler(
   _opt_args : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
   let arg = require_function_arg(args, 0, context.func_name)
-  Pmb(mode=context.mode, mclass=binrel_class(arg), body=ord_argument(arg))
+  Pmb(
+    mode=context.parser.mode,
+    mclass=binrel_class(arg),
+    body=ord_argument(arg),
+  )
 }

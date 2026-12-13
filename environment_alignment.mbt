@@ -68,7 +68,7 @@ fn insert_alignment_empty_groups(
 fn alignment_display_mode(
   context : EnvironmentContext,
 ) -> Unit raise ParseFailure {
-  if context.env_name != "aligned" && !context.display_mode {
+  if context.env_name != "aligned" && !context.parser.settings.display_mode {
     raise InvalidArgument(
       message="{\{context.env_name}} can be used only in display mode.",
       loc=None,
@@ -89,7 +89,7 @@ fn aligned_environment_handler(
     "align*" => Some(false)
     _ => None
   }
-  let array = (context.parse_array)({
+  let array = context.parser.parse_array_environment({
     columns: None,
     array_stretch: None,
     hskip_before_and_after: false,
@@ -102,7 +102,7 @@ fn aligned_environment_handler(
     single_row: false,
     empty_single_row: true,
     auto_tag,
-    leqno: context.leqno,
+    leqno: context.parser.settings.leqno,
     add_jot: true,
     column_separation_type: Some(
       {
@@ -125,7 +125,7 @@ fn gather_environment_handler(
   _ : Array[ParseNode],
   _ : Array[ParseNode?],
 ) -> ParseNode raise ParseFailure {
-  if context.env_name != "gathered" && !context.display_mode {
+  if context.env_name != "gathered" && !context.parser.settings.display_mode {
     raise InvalidArgument(
       message="{\{context.env_name}} can be used only in display mode.",
       loc=None,
@@ -136,7 +136,7 @@ fn gather_environment_handler(
     "gather*" => Some(false)
     _ => None
   }
-  (context.parse_array)({
+  context.parser.parse_array_environment({
     columns: Some([AlignColumn(alignment="c", pre_gap=None, post_gap=None)]),
     array_stretch: None,
     hskip_before_and_after: false,
@@ -145,7 +145,7 @@ fn gather_environment_handler(
     single_row: false,
     empty_single_row: true,
     auto_tag,
-    leqno: context.leqno,
+    leqno: context.parser.settings.leqno,
     add_jot: true,
     column_separation_type: Some(GatherSeparation),
   })
