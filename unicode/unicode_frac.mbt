@@ -21,7 +21,11 @@ fn frac_block(
       "\{l}\{center_text(num.render(), w)}\{r}",
       "\{l}\{center_text(den.render(), w)}\{r}",
     ]
-    return { lines, width: w + display_width(l) + display_width(r), baseline: 0, }
+    return {
+      lines,
+      width: w + display_width(l) + display_width(r),
+      baseline: 0,
+    }
   }
   let bar_w = w + 2
   let frac = if has_bar_line {

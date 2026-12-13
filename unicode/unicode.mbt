@@ -105,7 +105,10 @@ fn render_node_internal(node : @katex.ParseNode, state : RenderState) -> String 
     | Html(body~, ..)
     | OrdGroup(body~, ..) => render_internal(body, state)
     Infix(replace_with~, ..) => replace_with
-    Sqrt(..) | SupSub(..) | Accent(..) | XArrow(..)
+    Sqrt(..)
+    | SupSub(..)
+    | Accent(..)
+    | XArrow(..)
     | Enclose(label="\\fbox", ..)
     | Array(column_separation_type=Some(CdSeparation), ..) =>
       content_block(node, state).render()
@@ -859,7 +862,10 @@ fn content_body_block(
 }
 
 ///|
-fn unicode_script(text : StringView, kind : @katex.UnicodeScriptKind) -> String? {
+fn unicode_script(
+  text : StringView,
+  kind : @katex.UnicodeScriptKind,
+) -> String? {
   let result = StringBuilder()
   for character in text {
     let ch = String::from_array([character])

@@ -20,7 +20,11 @@ fn math_char_is_italic(ch : Char) -> Bool {
 ///|
 fn math_char_variant(ch : Char, variant : String) -> String {
   guard variant == "auto" else { return variant }
-  if math_char_is_italic(ch) { "italic" } else { "normal" }
+  if math_char_is_italic(ch) {
+    "italic"
+  } else {
+    "normal"
+  }
 }
 
 ///|

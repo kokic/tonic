@@ -52,7 +52,10 @@ fn cell_block(
   let ncols = widths.length()
   guard ncols > 0 else { return Block::empty() }
   let (aligns, vlines) = column_layout(
-    columns, ncols, separation, state.config.line_style,
+    columns,
+    ncols,
+    separation,
+    state.config.line_style,
   )
   let (line_width, vbar_pos) = row_geometry(widths, vlines, separation)
   let last = rows.length() - 1
@@ -107,9 +110,8 @@ fn column_layout(
   let aligns = Array::make(ncols, "l")
   let vlines : Array[String?] = Array::make(ncols + 1, None)
   guard columns is Some(cols) else { return (aligns, vlines) }
-  let aligned = separation is Some(
-    AlignSeparation | AlignAtSeparation | GatherSeparation,
-  )
+  let aligned = separation
+    is Some(AlignSeparation | AlignAtSeparation | GatherSeparation)
   let mut col = 0
   for spec in cols {
     match spec {

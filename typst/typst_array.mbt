@@ -4,9 +4,17 @@ fn render_array(
   state : RenderState,
   delims? : (String, String),
 ) -> String {
-  guard node is Array(
-    body~, columns~, hlines_before_row~, column_separation_type~, tags~, ..
-  ) else { return "" }
+  guard node
+    is Array(
+      body~,
+      columns~,
+      hlines_before_row~,
+      column_separation_type~,
+      tags~,
+      ..
+    ) else {
+    return ""
+  }
   let (left, right) = delims.unwrap_or((".", "."))
   let content = match column_separation_type {
     _ if hlines_before_row.any(row => !row.is_empty()) =>
@@ -110,7 +118,9 @@ fn render_substack(
 fn column_align_args(columns : Array[@katex.ArrayColumn]) -> String? {
   guard columns is [AlignColumn(alignment~, ..), .. rest] &&
     alignment is ("l" | "r") &&
-    rest.all(col => col is AlignColumn(alignment=other, ..) && other == alignment) else {
+    rest.all(col => {
+      col is AlignColumn(alignment=other, ..) && other == alignment
+    }) else {
     return None
   }
   Some(", align: #\{align_name(alignment)}")

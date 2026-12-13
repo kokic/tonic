@@ -86,25 +86,20 @@ fn MacroContext::end_groups(self : MacroContext) -> Unit {
 
 ///|
 pub fn MacroContext::peek_raw(self : MacroContext) -> Token raise ParseFailure {
-  if self.stack.is_empty() {
-    let token = self.lexer.lex()
-    self.stack.push(token)
-    token
-  } else {
-    guard self.stack.last() is Some(token) else {
-      raise InternalInvariant(message="Empty token stack")
-    }
-    token
+  if self.stack is [.., token] {
+    return token
   }
+  let token = self.lexer.lex()
+  self.stack.push(token)
+  token
 }
 
 ///|
 pub fn MacroContext::next_raw(self : MacroContext) -> Token raise ParseFailure {
-  let _ = self.peek_raw()
-  guard self.stack.pop() is Some(token) else {
-    raise InternalInvariant(message="Empty token stack")
+  match self.stack.pop() {
+    Some(token) => token
+    None => self.lexer.lex()
   }
-  token
 }
 
 ///|
@@ -125,13 +120,8 @@ fn MacroContext::push_tokens(
 pub fn MacroContext::consume_spaces_raw(
   self : MacroContext,
 ) -> Unit raise ParseFailure {
-  for ;; {
-    let token = self.peek_raw()
-    guard token.text == " " else { break }
-    guard self.stack.pop() is Some(_) else {
-      raise InternalInvariant(message="Empty token stack")
-    }
-    continue
+  while self.peek_raw().text == " " {
+    ignore(self.next_raw())
   }
 }
 
@@ -256,7 +246,7 @@ fn MacroContext::count_expansion(
 
 ///|
 fn placeholder_number(digit : Char) -> Int32? {
-  guard digit is '1'..<='9' else { None }
+  guard digit is ('1'..<='9') else { None }
   Some(digit.to_int() - '0')
 }
 
@@ -284,7 +274,8 @@ fn substitute_macro_arguments(
     if next.text == "#" {
       output.push(next)
     } else {
-      guard next.text is [digit] && placeholder_number(digit) is Some(number) &&
+      guard next.text is [digit] &&
+        placeholder_number(digit) is Some(number) &&
         args.get(number - 1) is Some(argument) else {
         raise InvalidArgument(
           message="Not a valid argument number",

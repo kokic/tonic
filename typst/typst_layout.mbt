@@ -61,7 +61,8 @@ fn render_sup_sub(
     // `\overset{\raisebox{-0.1ex}{\normalsize ...}}{x}`; recognize that
     // shape and emit the native dot accents instead of the generic
     // `attach` fallback.
-    Op(content=BodyOperator(body), limits=true, ..) if sup.bind(dddot_dots) is Some(count) =>
+    Op(content=BodyOperator(body), limits=true, ..) if sup.bind(dddot_dots)
+      is Some(count) =>
       "accent(\{wrap_arg(render_nodes(body, state))}, \{dddot_symbol(count)})"
     Op(always_handle_sup_sub=true, limits~, ..) => {
       let base = render_node(node, state)
@@ -75,7 +76,8 @@ fn render_sup_sub(
       with_scripts(positioned, sup, sub, state)
     }
     // `attach` alone would place the limits next to the operator.
-    Op(content=BodyOperator(_), limits=true, ..) | OperatorName(limits=true, ..) =>
+    Op(content=BodyOperator(_), limits=true, ..)
+    | OperatorName(limits=true, ..) =>
       with_scripts("limits(\{render_node(node, state)})", sup, sub, state)
     _ => {
       let base = Operand(render_node(node, state))
