@@ -3,26 +3,18 @@
 // Do not edit by hand; see svg/font/NOTES.md.
 // Variant dimensions, Math Alphanumeric remapping, and glyph inheritance.
 
+///|
 let size_variants : Array[String] = [
-  "normal",
-  "-smallop",
-  "-largeop",
-  "-size3",
-  "-size4",
-  "-size5",
-  "-size6",
-  "-size7",
+  "normal", "-smallop", "-largeop", "-size3", "-size4", "-size5", "-size6", "-size7",
 ]
 
+///|
 let stretch_variants : Array[String] = [
-  "normal",
-  "-ex-md",
-  "-size3",
-  "-lf-tp",
-  "-rt-bt",
+  "normal", "-ex-md", "-size3", "-lf-tp", "-rt-bt",
 ]
 
-let smp_ranges : Array[(Int, Int, Int)] = [
+///|
+let smp_ranges : Array[(Int32, Int32, Int32)] = [
   (0, 0x41, 0x5A),
   (1, 0x61, 0x7A),
   (2, 0x391, 0x3A9),
@@ -30,7 +22,8 @@ let smp_ranges : Array[(Int, Int, Int)] = [
   (4, 0x30, 0x39),
 ]
 
-let smp_holes : Array[(Int, Int)] = [
+///|
+let smp_holes : Array[(Int32, Int32)] = [
   (0x1D455, 0x210E),
   (0x1D49D, 0x212C),
   (0x1D4A0, 0x2130),
@@ -57,12 +50,11 @@ let smp_holes : Array[(Int, Int)] = [
   (0x1D551, 0x2124),
 ]
 
-let smp_greek_upper : Array[(Int, Int)] = [
-  (0x3F4, 17),
-  (0x2207, 25),
-]
+///|
+let smp_greek_upper : Array[(Int32, Int32)] = [(0x3F4, 17), (0x2207, 25)]
 
-let smp_greek_lower : Array[(Int, Int)] = [
+///|
+let smp_greek_lower : Array[(Int32, Int32)] = [
   (0x3D1, 27),
   (0x3D5, 29),
   (0x3D6, 31),
@@ -72,12 +64,14 @@ let smp_greek_lower : Array[(Int, Int)] = [
   (0x2202, 25),
 ]
 
-let smp_bold_extra : Array[(Int, Int)] = [
+///|
+let smp_bold_extra : Array[(Int32, Int32)] = [
   (0x3DC, 0x1D7CA),
   (0x3DD, 0x1D7CB),
 ]
 
-let smp_variant_bases : Array[(String, Array[Int])] = [
+///|
+let smp_variant_bases : Array[(String, Array[Int32])] = [
   ("bold", [0x1D400, 0x1D41A, 0x1D6A8, 0x1D6C2, 0x1D7CE]),
   ("italic", [0x1D434, 0x1D44E, 0x1D6E2, 0x1D6FC, 0]),
   ("bold-italic", [0x1D468, 0x1D482, 0x1D71C, 0x1D736, 0]),
@@ -93,6 +87,7 @@ let smp_variant_bases : Array[(String, Array[Int])] = [
   ("monospace", [0x1D670, 0x1D68A, 0, 0, 0x1D7F6]),
 ]
 
+///|
 let variant_chains : Array[(String, Array[String])] = [
   ("normal", ["normal"]),
   ("bold", ["bold", "normal"]),
@@ -102,11 +97,20 @@ let variant_chains : Array[(String, Array[String])] = [
   ("fraktur", ["fraktur", "normal"]),
   ("bold-fraktur", ["bold-fraktur", "fraktur", "bold", "normal"]),
   ("script", ["script", "italic", "normal"]),
-  ("bold-script", ["bold-script", "script", "bold-italic", "bold", "italic", "normal"]),
+  (
+    "bold-script",
+    ["bold-script", "script", "bold-italic", "bold", "italic", "normal"],
+  ),
   ("sans-serif", ["sans-serif", "normal"]),
   ("bold-sans-serif", ["bold-sans-serif", "sans-serif", "bold", "normal"]),
   ("sans-serif-italic", ["sans-serif-italic", "sans-serif", "italic", "normal"]),
-  ("sans-serif-bold-italic", ["sans-serif-bold-italic", "bold-sans-serif", "bold-italic", "bold", "italic", "normal"]),
+  (
+    "sans-serif-bold-italic",
+    [
+      "sans-serif-bold-italic", "bold-sans-serif", "bold-italic", "bold", "italic",
+      "normal",
+    ],
+  ),
   ("monospace", ["monospace", "normal"]),
   ("-smallop", ["-smallop", "normal"]),
   ("-largeop", ["-largeop", "normal"]),
@@ -120,7 +124,10 @@ let variant_chains : Array[(String, Array[String])] = [
   ("-rt-bt", ["-rt-bt", "normal"]),
   ("-tex-mathit", ["-tex-mathit", "italic", "normal"]),
   ("-tex-calligraphic", ["-tex-calligraphic", "italic", "normal"]),
-  ("-tex-bold-calligraphic", ["-tex-bold-calligraphic", "bold-italic", "bold", "italic", "normal"]),
+  (
+    "-tex-bold-calligraphic",
+    ["-tex-bold-calligraphic", "bold-italic", "bold", "italic", "normal"],
+  ),
   ("-tex-oldstyle", ["-tex-oldstyle", "normal"]),
   ("-tex-bold-oldstyle", ["-tex-bold-oldstyle", "bold", "normal"]),
   ("-tex-variant", ["-tex-variant", "normal"]),

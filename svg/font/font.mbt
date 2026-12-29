@@ -15,18 +15,24 @@ pub(all) struct Glyph {
 
 ///|
 priv struct GlyphTable {
-  points : Array[Int]
+  points : Array[Int32]
   records : Array[String]
 }
 
 ///|
-let normal_table : GlyphTable = { points: normal_points, records: normal_glyphs }
+let normal_table : GlyphTable = {
+  points: normal_points,
+  records: normal_glyphs,
+}
 
 ///|
-let bold_table : GlyphTable = { points: bold_points, records: bold_glyphs }
+let bold_table : GlyphTable = { points: bold_points, records: bold_glyphs, }
 
 ///|
-let italic_table : GlyphTable = { points: italic_points, records: italic_glyphs }
+let italic_table : GlyphTable = {
+  points: italic_points,
+  records: italic_glyphs,
+}
 
 ///|
 let bold_italic_table : GlyphTable = {
@@ -41,7 +47,10 @@ let double_struck_table : GlyphTable = {
 }
 
 ///|
-let fraktur_table : GlyphTable = { points: fraktur_points, records: fraktur_glyphs }
+let fraktur_table : GlyphTable = {
+  points: fraktur_points,
+  records: fraktur_glyphs,
+}
 
 ///|
 let bold_fraktur_table : GlyphTable = {
@@ -80,34 +89,40 @@ let monospace_table : GlyphTable = {
 }
 
 ///|
-let smallop_table : GlyphTable = { points: smallop_points, records: smallop_glyphs }
+let smallop_table : GlyphTable = {
+  points: smallop_points,
+  records: smallop_glyphs,
+}
 
 ///|
-let largeop_table : GlyphTable = { points: largeop_points, records: largeop_glyphs }
+let largeop_table : GlyphTable = {
+  points: largeop_points,
+  records: largeop_glyphs,
+}
 
 ///|
-let size3_table : GlyphTable = { points: size3_points, records: size3_glyphs }
+let size3_table : GlyphTable = { points: size3_points, records: size3_glyphs, }
 
 ///|
-let size4_table : GlyphTable = { points: size4_points, records: size4_glyphs }
+let size4_table : GlyphTable = { points: size4_points, records: size4_glyphs, }
 
 ///|
-let size5_table : GlyphTable = { points: size5_points, records: size5_glyphs }
+let size5_table : GlyphTable = { points: size5_points, records: size5_glyphs, }
 
 ///|
-let size6_table : GlyphTable = { points: size6_points, records: size6_glyphs }
+let size6_table : GlyphTable = { points: size6_points, records: size6_glyphs, }
 
 ///|
-let size7_table : GlyphTable = { points: size7_points, records: size7_glyphs }
+let size7_table : GlyphTable = { points: size7_points, records: size7_glyphs, }
 
 ///|
-let ex_md_table : GlyphTable = { points: ex_md_points, records: ex_md_glyphs }
+let ex_md_table : GlyphTable = { points: ex_md_points, records: ex_md_glyphs, }
 
 ///|
-let lf_tp_table : GlyphTable = { points: lf_tp_points, records: lf_tp_glyphs }
+let lf_tp_table : GlyphTable = { points: lf_tp_points, records: lf_tp_glyphs, }
 
 ///|
-let rt_bt_table : GlyphTable = { points: rt_bt_points, records: rt_bt_glyphs }
+let rt_bt_table : GlyphTable = { points: rt_bt_points, records: rt_bt_glyphs, }
 
 ///|
 let tex_mathit_table : GlyphTable = {
@@ -153,14 +168,18 @@ let path_alphabet : Array[Char] = [
 ]
 
 ///|
-fn read_u16(bytes : Bytes, offset : Int) -> Int {
+fn read_u16(bytes : Bytes, offset : Int32) -> Int32 {
   bytes[offset].to_int() | (bytes[offset + 1].to_int() << 8)
 }
 
 ///|
-fn read_i16(bytes : Bytes, offset : Int) -> Int {
+fn read_i16(bytes : Bytes, offset : Int32) -> Int32 {
   let value = read_u16(bytes, offset)
-  if value >= 0x8000 { value - 0x10000 } else { value }
+  if value >= 0x8000 {
+    value - 0x10000
+  } else {
+    value
+  }
 }
 
 ///|
@@ -183,11 +202,11 @@ fn decode_glyph(entry : String) -> Glyph {
     out.write_char('Z')
     out.to_string()
   }
-  { w, h, d, ic, path }
+  { w, h, d, ic, path, }
 }
 
 ///|
-fn contains(table : GlyphTable, cp : Int) -> Bool {
+fn contains(table : GlyphTable, cp : Int32) -> Bool {
   let mut low = 0
   let mut high = table.points.length() - 1
   while low <= high {
@@ -206,7 +225,7 @@ fn contains(table : GlyphTable, cp : Int) -> Bool {
 }
 
 ///|
-fn find_in(table : GlyphTable, cp : Int) -> Glyph? {
+fn find_in(table : GlyphTable, cp : Int32) -> Glyph? {
   let mut low = 0
   let mut high = table.points.length() - 1
   while low <= high {

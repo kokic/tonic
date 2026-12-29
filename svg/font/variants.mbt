@@ -1,8 +1,15 @@
 ///|
 fn canonical_variant(variant : String) -> String {
   match variant {
-    "" | "auto" | "normal" | "mathrm" | "mathnormal" | "text" | "textrm" |
-    "main" | "ams" => "normal"
+    ""
+    | "auto"
+    | "normal"
+    | "mathrm"
+    | "mathnormal"
+    | "text"
+    | "textrm"
+    | "main"
+    | "ams" => "normal"
     "bold" | "mathbf" | "textbf" | "bf" => "bold"
     "italic" | "mathit" | "textit" | "it" => "italic"
     "bold-italic" | "boldsymbol" | "bm" => "bold-italic"
@@ -73,7 +80,7 @@ fn table_for(name : String) -> GlyphTable? {
 }
 
 ///|
-fn smp_bases(name : String) -> Array[Int]? {
+fn smp_bases(name : String) -> Array[Int32]? {
   for pair in smp_variant_bases {
     if pair.0 == name {
       return Some(pair.1)
@@ -83,7 +90,7 @@ fn smp_bases(name : String) -> Array[Int]? {
 }
 
 ///|
-fn smp_hole(cp : Int) -> Int {
+fn smp_hole(cp : Int32) -> Int32 {
   for pair in smp_holes {
     if cp == pair.0 {
       return pair.1
@@ -95,7 +102,7 @@ fn smp_hole(cp : Int) -> Int {
 ///|
 /// The Math Alphanumeric mapping owned by one variant, or `None` when this
 /// variant does not define an entry for `cp`.
-fn smp_target(name : String, cp : Int) -> Int? {
+fn smp_target(name : String, cp : Int32) -> Int32? {
   let bases = match smp_bases(name) {
     Some(bases) => bases
     None => return None
@@ -144,7 +151,7 @@ fn smp_target(name : String, cp : Int) -> Int? {
 /// Applies the nearest Math Alphanumeric mapping visible through the variant's
 /// prototype chain. An own glyph shadows an inherited mapping, matching the
 /// order in which MathJax defines remap entries and then character data.
-fn smp_remap(name : String, cp : Int) -> Int {
+fn smp_remap(name : String, cp : Int32) -> Int32 {
   for variant in chain_for(name) {
     if table_for(variant) is Some(table) && contains(table, cp) {
       return cp
@@ -158,7 +165,7 @@ fn smp_remap(name : String, cp : Int) -> Int {
 }
 
 ///|
-fn find_variant(name : String, cp : Int) -> Glyph? {
+fn find_variant(name : String, cp : Int32) -> Glyph? {
   for variant in chain_for(name) {
     if table_for(variant) is Some(table) {
       match find_in(table, cp) {

@@ -56,7 +56,7 @@ test "tikzcd resolves named coordinates and local label positions" {
 ///|
 test "tikzcd keeps raw macro arguments within their quoted label" {
   let source =
-    #|\begin{tikzcd} A \ar[r, "\let\f="]x} & B \end{tikzcd}
+    #|\begin{tikzcd} A \ar[r, "\let\f="]x & B \end{tikzcd}
   try @katex.parse(source) catch {
     @katex.ExpectedToken(actual={ loc: Some(loc), .. }, ..) =>
       assert_eq(source[loc.start:loc.end].to_owned(), "\"")

@@ -40,7 +40,7 @@ pub fn delimiter(ch : Char) -> Delimiter? {
 /// The i-th MathJax size variant, 0-based. There are eight:
 /// `normal`, `-smallop`, `-largeop`, `-size3`, `-size4`, `-size5`, `-size6`,
 /// `-size7`.
-pub fn size_variant(index : Int) -> String {
+pub fn size_variant(index : Int32) -> String {
   if index >= 0 && index < size_variants.length() {
     size_variants[index]
   } else {
@@ -50,14 +50,14 @@ pub fn size_variant(index : Int) -> String {
 
 ///|
 /// The number of fixed-size variants (8).
-pub fn size_variant_count() -> Int {
+pub fn size_variant_count() -> Int32 {
   size_variants.length()
 }
 
 ///|
 /// The i-th MathJax stretchy variant, 0-based: `normal`, `-ex-md`, `-size3`,
 /// `-lf-tp`, `-rt-bt`.
-pub fn stretch_variant(index : Int) -> String {
+pub fn stretch_variant(index : Int32) -> String {
   if index >= 0 && index < stretch_variants.length() {
     stretch_variants[index]
   } else {
