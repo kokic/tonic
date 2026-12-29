@@ -208,6 +208,7 @@ pub(all) enum ParseNode {
     leqno~ : Bool,
   )
   EnvironmentEnd(mode~ : Mode, name~ : String)
+  TikzCd(mode~ : Mode, diagram~ : TikzDiagram)
   CdLabel(mode~ : Mode, side~ : String, label~ : ParseNode)
   CdParent(mode~ : Mode, fragment~ : ParseNode)
   Cr(mode~ : Mode, new_line~ : Bool, size~ : Measurement?)
@@ -288,6 +289,7 @@ pub fn ParseNode::mode(self : ParseNode) -> Mode {
     Tag(mode~, ..) => mode
     Array(mode~, ..) => mode
     EnvironmentEnd(mode~, ..) => mode
+    TikzCd(mode~, ..) => mode
     CdLabel(mode~, ..) => mode
     CdParent(mode~, ..) => mode
     Cr(mode~, ..) => mode

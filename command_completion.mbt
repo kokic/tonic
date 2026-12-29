@@ -372,7 +372,7 @@ fn environment_command_templates() -> Array[CommandTemplate] {
   let templates : Array[CommandTemplate] = []
   for spec in builtin_environments {
     for env in spec.names {
-      let args = if env.has_suffix("matrix*") {
+      let args = if env.has_suffix("matrix*") || env == "tikzcd" {
         command_arguments(0, 1, [RawArg], RawArg)
       } else {
         command_arguments(

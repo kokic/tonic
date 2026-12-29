@@ -127,7 +127,9 @@ fn expression_style_context(
 
 ///|
 fn expression_wrap_color(box : Box, color : String) -> Box {
-  { ..box, svg: "<g fill=\"" + escape_xml(color) + "\">" + box.svg + "</g>", }
+  // Outlines inherit fill, while diagram strokes use currentColor.
+  let ink = escape_xml(color)
+  { ..box, svg: "<g fill=\"\{ink}\" color=\"\{ink}\">\{box.svg}</g>", }
 }
 
 ///|
@@ -281,6 +283,7 @@ fn node_atom_type(node : @katex.ParseNode) -> String? {
     | @katex.ParseNode::HorizBrace(..)
     | @katex.ParseNode::Enclose(..)
     | @katex.ParseNode::Array(..)
+    | @katex.ParseNode::TikzCd(..)
     | @katex.ParseNode::CdLabel(..) => Some("mord")
     @katex.ParseNode::OperatorToken(..)
     | @katex.ParseNode::Op(..)

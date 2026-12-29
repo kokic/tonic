@@ -1,11 +1,24 @@
 ///|
 /// Requires KaTeX CSS to visually hide the MathML branch. An annotation-only
 /// branch supports copy-tex but does not provide formula semantics for accessibility.
+/// Use `render_with_tikzcd` for diagrams; this entry point omits the SVG fonts.
 pub fn render(
   nodes : Array[@katex.ParseNode],
   config~ : RenderConfig = Default::default(),
 ) -> String {
+  render_html(nodes, config, (_, options) => {
+    tikzcd_error("Use render_with_tikzcd to render diagrams", options)
+  })
+}
+
+///|
+fn render_html(
+  nodes : Array[@katex.ParseNode],
+  config : RenderConfig,
+  tikzcd : (@katex.ParseNode, Options) -> HtmlNode,
+) -> String {
   let options = Options::make(
+    tikzcd~,
     display_mode=config.display_mode,
     max_size=config.max_size,
     min_rule_thickness=config.min_rule_thickness,
@@ -238,6 +251,7 @@ fn build_node(node : @katex.ParseNode, options : Options) -> HtmlNode {
       )
       { ..span, kind: tag.name(), html_attributes: Some(attributes), }
     }
+    TikzCd(..) => (options.tikzcd)(node, options)
     Internal(..) | EnvironmentEnd(..) => make_fragment([])
     _ => {
       if render_layout_node(node, options) is Some(result) {

@@ -176,25 +176,14 @@ fn svg_delimiter_extender(
   guard height > 0.0 && part_total > 0.0 else { return "" }
   let scale = 1.5 * height / part_total
   let offset = (scale * (part.h - part.d) - height) / 2.0
-  "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" +
-  svg_units(part.w) +
-  "\" height=\"" +
-  svg_units(height) +
-  "\" y=\"" +
-  svg_units(y) +
-  "\" x=\"" +
-  svg_units((width - part.w) / 2.0) +
-  "\" viewBox=\"0 " +
-  svg_units(offset) +
-  " " +
-  svg_units(part.w) +
-  " " +
-  svg_units(height) +
-  "\"><g transform=\"scale(1," +
-  number(scale, precision=1000) +
-  ")\">" +
-  part.svg +
-  "</g></svg>"
+  let w = svg_units(part.w)
+  let h = svg_units(height)
+  let x = svg_units((width - part.w) / 2.0)
+  // KaTeX styles every descendant SVG. CSS px here are local SVG user units.
+  let style = "position:static;width:\{w}px;height:\{h}px;overflow:hidden;fill:inherit;stroke:none"
+  let view = "0 \{svg_units(offset)} \{w} \{h}"
+  "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"\{w}\" height=\"\{h}\" x=\"\{x}\" y=\"\{svg_units(y)}\" style=\"\{style}\" viewBox=\"\{view}\">" +
+  "<g transform=\"scale(1,\{number(scale, precision=1000)})\">\{part.svg}</g></svg>"
 }
 
 ///|
@@ -470,14 +459,9 @@ fn svg_layout_fraction(
   let axis = svg_metric("axisHeight", ctx)
   let rule_thickness = svg_metric("ruleThickness", ctx)
   let thickness = if has_bar_line {
-    bar_size.map_or(rule_thickness, size => {
-      let value = measure(size, ctx)
-      if value > 0.0 {
-        value
-      } else {
-        rule_thickness
-      }
-    })
+    bar_size
+    .map_or(rule_thickness, size => measure(size, ctx))
+    .max(ctx.min_rule_thickness)
   } else {
     0.0
   }
@@ -585,7 +569,7 @@ fn svg_layout_sqrt(
   let body_ctx = ctx.cramp()
   let base = svg_scale_child(render_node(body, body_ctx), ctx, body_ctx)
   let display = svg_is_display(ctx)
-  let rule = svg_metric("ruleThickness", ctx)
+  let rule = svg_metric("ruleThickness", ctx).max(ctx.min_rule_thickness)
   let surd_height = svg_metric("surdHeight", ctx)
   let x_height = svg_metric("xHeight", ctx)
   let p = if display { x_height } else { rule }
@@ -610,7 +594,9 @@ fn svg_layout_sqrt(
   // MathJax draws the radical rule `surd_height` scaled by the style, which is
   // thinner than a fraction rule in script styles; box metrics keep the
   // unscaled `surd_height` of `computeBBox`.
-  let bar_height = surd_height * svg_level_scale(ctx.level)
+  let bar_height = (surd_height * svg_level_scale(ctx.level)).max(
+    ctx.min_rule_thickness,
+  )
   let drawn_ascent = base.h + q + bar_height
   let surd_y = drawn_ascent - surd.h
   let depth = (surd_total - ascent).max(base.d)

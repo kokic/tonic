@@ -63,8 +63,8 @@ fn arr_box(
   // Auto tags need a document-wide equation counter, which has no SVG analogue.
   let _ = auto_tags
   guard !body.is_empty() else { return empty_box() }
-  let point = measure({ number: 1.0, unit: "pt", }, ctx)
-  let rule_thickness = 0.07
+  let point = 0.1 / svg_level_scale(ctx.level)
+  let rule_thickness = 0.07.max(ctx.min_rule_thickness)
   let small = arr_is_small(separation)
   let array_col_sep = if small { 0.333 / 2.0 } else { 5.0 * point }
   // MathJax's mtable strut is 0.75em/0.25em per row; the default inter-row

@@ -257,6 +257,10 @@ fn HtmlNode::write_markup(self : HtmlNode, out : StringBuilder) -> Unit {
     return
   }
   out.write_char('>')
+  if kind == "svg" {
+    // Only the SVG renderer supplies pre-serialized children.
+    out.write_string(self.text)
+  }
   for child in self.children {
     child.write_markup(out)
   }

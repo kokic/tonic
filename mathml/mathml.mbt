@@ -196,6 +196,10 @@ fn render_group(node : @katex.ParseNode, state : RenderState) -> MathMlNode {
         body, columns, array_stretch, hlines_before_row, column_separation_type,
         tags, auto_tags, leqno, add_jot, state,
       )
+    TikzCd(..) =>
+      element("merror", children=[
+        element("mtext", children=[text_node("Unsupported: tikzcd")]),
+      ])
     CdLabel(side~, label~, ..) => render_cd_label(side, label, state)
     Cr(new_line~, size~, ..) => render_cr(new_line, size)
     SupSub(base~, sup~, sub~, ..) => render_sup_sub(base, sup, sub, state)

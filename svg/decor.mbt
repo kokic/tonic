@@ -1021,7 +1021,7 @@ fn dec_enclose(
   match name {
     "fbox" | "boxed" | "fcolorbox" | "colorbox" => {
       let framed = name != "colorbox"
-      let rule = if framed { 0.04 } else { 0.0 }
+      let rule = if framed { 0.04.max(ctx.min_rule_thickness) } else { 0.0 }
       let pad = 0.3 + rule
       let w = inner.w + 2.0 * pad
       let h = inner.h + pad
@@ -1084,7 +1084,7 @@ fn dec_enclose(
       svg_make_box(w, h, d, parts.join(""))
     }
     "angl" => {
-      let rule = 0.04
+      let rule = 0.04.max(ctx.min_rule_thickness)
       let top = 4.0 * rule
       let bottom = (0.25 - inner.d).max(0.0)
       let w = inner.w + rule
@@ -1170,6 +1170,7 @@ fn decor_node(node : @katex.ParseNode, ctx : Context) -> Box? raise RenderError 
     ) => Some(dec_enclose(label, body, background_color, border_color, ctx))
     @katex.ParseNode::Overline(body~, ..) => Some(dec_overline(body, ctx))
     @katex.ParseNode::Underline(body~, ..) => Some(dec_underline(body, ctx))
+    @katex.ParseNode::TikzCd(diagram~, ..) => Some(cd_box(diagram, ctx))
     @katex.ParseNode::CdParent(fragment~, ..) =>
       Some(dec_cd_parent(fragment, ctx))
     @katex.ParseNode::CdLabel(label~, ..) => Some(dec_script(label, ctx))
@@ -1205,7 +1206,7 @@ fn dec_overline(
   let inner = render_node(body, ctx)
   // MathJax draws the bar with the NewCM U+2015 stroke, `3 * ruleThickness`
   // above the base, and reserves `bigOpSpacing5` above it.
-  let rule = 0.04
+  let rule = 0.04.max(ctx.min_rule_thickness)
   let y = inner.h + svg_metric("ruleThickness", ctx) * 3.0
   svg_make_box(
     inner.w,
@@ -1222,7 +1223,7 @@ fn dec_underline(
   ctx : Context,
 ) -> Box raise RenderError {
   let inner = render_node(body, ctx)
-  let rule = 0.04
+  let rule = 0.04.max(ctx.min_rule_thickness)
   let y = -(inner.d + svg_metric("ruleThickness", ctx) * 3.0) - rule
   svg_make_box(
     inner.w,

@@ -180,6 +180,7 @@ let builtin_environments : Array[EnvironmentSpec] = [
   ),
   EnvironmentSpec::make(["subarray"], 1, handler=subarray_environment_handler),
   EnvironmentSpec::make(["CD"], 0, handler=cd_environment_handler),
+  EnvironmentSpec::make(["tikzcd"], 0, handler=tikzcd_environment_handler),
 ]
 
 ///|

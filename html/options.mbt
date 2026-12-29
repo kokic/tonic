@@ -1,5 +1,6 @@
 ///|
 priv struct Options {
+  tikzcd : (@katex.ParseNode, Options) -> HtmlNode
   style : Int32
   size : Int32
   text_size : Int32
@@ -16,11 +17,13 @@ priv struct Options {
 
 ///|
 fn Options::make(
+  tikzcd~ : (@katex.ParseNode, Options) -> HtmlNode,
   display_mode~ : Bool = false,
   max_size~ : Double = 1.0 / 0.0,
   min_rule_thickness~ : Double = 0.0,
 ) -> Options {
   {
+    tikzcd,
     style: if display_mode {
       0
     } else {

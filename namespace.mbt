@@ -3,7 +3,8 @@ priv struct Namespace[V] {
   builtins : Map[String, V]
   registered : Map[String, V]
   current : Map[String, V]
-  undo_stack : Array[Map[String, V?]]
+  hidden : Set[String]
+  undo_stack : Array[Map[String, (V?, Bool)]]
 }
 
 ///|
@@ -12,7 +13,7 @@ fn[V] Namespace::make(
   registered : Map[String, V],
   initial : Map[String, V],
 ) -> Namespace[V] {
-  { builtins, registered, current: initial, undo_stack: [], }
+  { builtins, registered, current: initial, hidden: Set([]), undo_stack: [], }
 }
 
 ///|
@@ -23,9 +24,13 @@ fn[V] Namespace::begin_group(self : Namespace[V]) -> Unit {
 ///|
 fn[V] Namespace::restore_group(
   self : Namespace[V],
-  changes : Map[String, V?],
+  changes : Map[String, (V?, Bool)],
 ) -> Unit {
-  for key, old_value in changes {
+  for key, previous in changes {
+    let (old_value, was_hidden) = previous
+    if !was_hidden {
+      self.hidden.remove(key)
+    }
     match old_value {
       Some(value) => self.current[key] = value
       None => self.current.remove(key)
@@ -60,6 +65,9 @@ fn[V] Namespace::get(self : Namespace[V], key : String) -> V? {
   if self.current.get(key) is Some(value) {
     return Some(value)
   }
+  if self.hidden.contains(key) {
+    return None
+  }
   if self.registered.get(key) is Some(value) {
     return Some(value)
   }
@@ -72,6 +80,14 @@ fn[V] Namespace::get_current(self : Namespace[V], key : String) -> V? {
 }
 
 ///|
+/// Unlike removing a definition, shadowing also hides registered and builtin
+/// fallbacks until this group ends. Inner definitions still take precedence.
+fn[V] Namespace::shadow(self : Namespace[V], key : String) -> Unit {
+  self.set(key, None)
+  self.hidden.insert(key)
+}
+
+///|
 fn[V] Namespace::set(
   self : Namespace[V],
   key : String,
@@ -79,14 +95,15 @@ fn[V] Namespace::set(
   global~ : Bool = false,
 ) -> Unit {
   if global {
+    self.hidden.remove(key)
     for changes in self.undo_stack {
       changes.remove(key)
     }
     if self.undo_stack.last() is Some(changes) {
-      changes[key] = value
+      changes[key] = (value, false)
     }
   } else if self.undo_stack.last() is Some(changes) && !changes.contains(key) {
-    changes[key] = self.current.get(key)
+    changes[key] = (self.current.get(key), self.hidden.contains(key))
   }
   match value {
     Some(v) => self.current[key] = v

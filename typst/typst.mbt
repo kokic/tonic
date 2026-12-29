@@ -192,6 +192,7 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> String {
     IncludeGraphics(width~, height~, src~, ..) =>
       "#image(\"\{escape_string(src)}\", width: \{render_measurement(width)}, height: \{render_measurement(height)})"
     Array(..) => render_array(node, state)
+    TikzCd(..) => unsupported_comment("tikzcd environment")
     CdLabel(..) | CdParent(..) | Cr(..) => unsupported_comment("cd environment")
     // Equation numbering belongs to the enclosing equation, not this fragment.
     Tag(body~, ..)

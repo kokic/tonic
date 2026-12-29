@@ -167,6 +167,7 @@ fn render_node_internal(node : @katex.ParseNode, state : RenderState) -> String 
     Tag(body~, tag~, ..) =>
       "\{render_internal(body, state)}\t(\{render_internal(tag, state)})"
     Array(body~, ..) => render_array_inline(body, state)
+    TikzCd(..) => "[unsupported: tikzcd]"
     CdLabel(side~, label~, ..) =>
       "\{side}(\{render_node_internal(label, state)})"
     Cr(new_line=true, ..) => "\n"
@@ -307,6 +308,7 @@ fn get_outer_atom_type(node : @katex.ParseNode) -> String? {
     | AccentUnder(..)
     | IncludeGraphics(..)
     | CdLabel(..)
+    | TikzCd(..)
     | Array(..)
     | Tag(..)
     | Cr(..)

@@ -5,6 +5,7 @@ struct Parser {
   settings : Settings
   function_registry : FunctionRegistry
   environment_registry : EnvironmentRegistry
+  tikz_context : TikzContext
   mut next_token : Token?
   mut leftright_depth : Int32
 }
@@ -23,6 +24,7 @@ fn Parser::make(
     settings,
     function_registry: registry,
     environment_registry: build_environment_registry(extra_env_specs),
+    tikz_context: Outside,
     next_token: None,
     leftright_depth: 0,
   }
@@ -304,6 +306,18 @@ pub fn Parser::parse_expression(
         break_on_token_text,
       ) {
       break
+    }
+    // A style declaration inherits the cell's stop token; groups, arguments
+    // and nested matrices have their own and must not consume diagram syntax.
+    if self.tikz_context is Cell(cell) &&
+      break_on_token_text is Some(stop) &&
+      stop == cell.separator {
+      if token.text == "\\\\" {
+        break
+      }
+      if cell.consume_arrow(self, token) {
+        continue
+      }
     }
     match self.parse_group(None, break_on_token_text) {
       None => break
