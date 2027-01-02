@@ -7,6 +7,11 @@ fn render_left_right(
 ) -> String {
   match body {
     [Array(..) as array] => render_array(array, state, delims=(left, right))
+    // A visible middle still needs an `lr` scope to stretch against the body.
+    _ if @backend.is_null_delimiter(left) &&
+      @backend.is_null_delimiter(right) &&
+      body.any(node => node is Middle(delim~, ..) && delim != ".") =>
+      math_fn("lr", render_nodes(body, state))
     _ => wrap_lr(render_nodes(body, state), left, right)
   }
 }
@@ -23,6 +28,7 @@ fn wrap_lr(content : String, left : String, right : String) -> String {
 
 ///|
 fn render_delim_sizing(size : Int32, delim : String) -> String {
+  guard !@backend.is_null_delimiter(delim) else { return "" }
   // KaTeX `\big`..`\Bigg` carry sizes 1..4, indexing the em table 0-based.
   let sizes = [1.2, 1.8, 2.4, 3.0]
   let em = sizes.get(size - 1).unwrap_or(1.2)
@@ -30,31 +36,31 @@ fn render_delim_sizing(size : Int32, delim : String) -> String {
 }
 
 ///|
-/// Renders a delimiter outside of an `lr` wrapper (e.g. `\right` alone).
 fn render_delimiter(delim : String) -> String {
-  guard !@backend.is_null_delimiter(delim) else { "" }
-  render_symbol(delim)
+  match render_lr_delim(delim) {
+    "|" => "∣"
+    symbol => symbol
+  }
 }
 
 ///|
-/// Renders a delimiter as `lr(...)` content: `(` `)` `[` `]` and `{` `}` are
-/// escaped with a backslash since a bare one would open a brace group.
+/// TeX permits unmatched fences. Even Unicode opening brackets start a
+/// group in Typst, so escape the resolved glyph, not just literal TeX input.
 fn render_lr_delim(delim : String) -> String {
   guard !@backend.is_null_delimiter(delim) else { "" }
-  match delim {
-    "(" => "\\("
-    ")" => "\\)"
-    "[" => "\\["
-    "]" => "\\]"
-    "{" | "\\{" => "\\{"
-    "}" | "\\}" => "\\}"
-    _ => escape_math(delim_symbol(delim))
+  let symbol = delim_symbol(delim)
+  match symbol {
+    "(" | ")" | "[" | "]" | "{" | "}" | "⟨" | "⟩" | "⌊" | "⌋" | "⌈" | "⌉"
+    | "⟮" | "⟯" | "⎰" | "⎱" => "\\\{symbol}"
+    _ => escape_math(symbol)
   }
 }
 
 ///|
 fn delim_symbol(delim : String) -> String {
   match delim {
+    "<" | "\\lt" => "⟨"
+    ">" | "\\gt" => "⟩"
     "|" | "\\vert" | "\\lvert" | "\\rvert" => "|"
     _ => @backend.resolve_symbol(delim)
   }

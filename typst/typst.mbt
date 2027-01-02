@@ -37,15 +37,38 @@ fn render_nodes(nodes : Array[@katex.ParseNode], state : RenderState) -> String 
       if pairs.get(i) is Some(close) {
         let body = render_range(i + 1, close)
         let norm = math_fn("norm", if body == "" { "#[]" } else { body })
-        items.push(
-          match nodes[close] {
-            SupSub(sup~, sub~, ..) => with_scripts(norm, sup, sub, state)
-            _ => norm
-          },
-        )
+        let text = match nodes[close] {
+          SupSub(sup~, sub~, ..) => with_scripts(norm, sup, sub, state)
+          _ => norm
+        }
+        items.push((text, false))
         continue close + 1
       }
-      items.push(render_node(nodes[i], state))
+      if math_digit(nodes[i]) is Some(first) {
+        let number = StringBuilder()
+        number.write_string(first)
+        let next = for j = i + 1, decimal = false; j < end; {
+          if math_digit(nodes[j]) is Some(digit) {
+            number.write_string(digit)
+            continue j + 1, decimal
+          }
+          if !decimal &&
+            nodes[j] is TextOrd(mode=Math, text=".", ..) &&
+            j + 1 < end &&
+            math_digit(nodes[j + 1]) is Some(_) {
+            number.write_char('.')
+            continue j + 1, true
+          }
+          break j
+        } nobreak {
+          end
+        }
+        items.push((number.to_string(), false))
+        continue next
+      }
+      items.push(
+        (render_node(nodes[i], state), ends_in_fraction(nodes[i], state)),
+      )
       continue i + 1
     }
     join_math(items)
@@ -54,44 +77,54 @@ fn render_nodes(nodes : Array[@katex.ParseNode], state : RenderState) -> String 
 }
 
 ///|
+fn math_digit(node : @katex.ParseNode) -> String? {
+  match node {
+    TextOrd(mode=Math, text~, ..) if text.length() == 1 &&
+      text.any(Char::is_ascii_digit) => Some(text)
+    _ => None
+  }
+}
+
+///|
 /// Joins rendered items, dropping the space around `(` `)` `[` `]` boundaries
-/// (`f ( x )` reads better as `f(x)`, and Typst absorbs such spaces anyway).
+/// except after a fraction: `a / b(x)` would absorb `(x)` into its denominator.
 /// Spaces between letters stay (`a b`), since `ab` would parse as a single
 /// multi-letter variable; code-mode calls (`#h(...)`) keep their spaces.
-fn join_math(items : Array[String]) -> String {
+fn join_math(items : Array[(String, Bool)]) -> String {
   let sb = StringBuilder()
-  let mut prev = ""
-  for i = 0; i < items.length(); {
+  for i = 0, prev = "", fraction = false; i < items.length(); {
     let (text, count) = match items[i:] {
-      ["", ..] => continue i + 1
+      [("", _), ..] => continue i + 1, prev, fraction
       // `\not` contributes a combining long solidus through its MathML branch.
-      ["\u{0338}", next, ..] if next.length() == 1 && next != "\\" =>
+      [("\u{0338}", _), (next, _), ..] if next.length() == 1 && next != "\\" =>
         ("cancel(\{next})", 2)
       // Postfix primes on a base are handled separately by `script_marks`.
-      ["′", ..] => {
+      [("′", _), ..] => {
         let mut end = i + 1
-        while end < items.length() && items[end] == "′" {
+        while end < items.length() && items[end].0 == "′" {
           end = end + 1
         }
         ("′".repeat(end - i), end - i)
       }
-      _ => (items[i], 1)
+      _ => (items[i].0, 1)
     }
-    if !prev.is_empty() && !no_space_between(prev, text) {
+    if !prev.is_empty() && !no_space_between(prev, text, fraction) {
       sb.write_string(" ")
     }
     sb.write_string(text)
-    prev = text
-    continue i + count
+    continue i + count, text, items[i].1
   }
   sb.to_string()
 }
 
 ///|
-fn no_space_between(left : String, right : String) -> Bool {
-  !left.has_prefix("#") &&
-  !right.has_prefix("#") &&
-  (left is ("(" | "[") || right is ("(" | "[" | ")" | "]"))
+fn no_space_between(left : String, right : String, fraction : Bool) -> Bool {
+  guard !left.has_prefix("#") && !right.has_prefix("#") else { false }
+  match right {
+    "(" | "[" => !fraction
+    ")" | "]" => true
+    _ => left is ("(" | "[")
+  }
 }
 
 ///|
@@ -148,15 +181,42 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> String {
     GenFrac(numer~, denom~, has_bar_line~, left_delim~, right_delim~, ..) =>
       render_genfrac(numer, denom, has_bar_line, left_delim, right_delim, state)
     Text(body~, font~, ..) => render_text(body, font)
+    HBox(body~, ..) => render_text(body, "\\text")
     Font(font~, body~, ..) => render_font(font, body, state)
+    Op(content=SymbolOperator("\\intop"), always_handle_sup_sub=false, ..) =>
+      "limits(∫)"
     Op(content~, ..) => render_op(content, state)
-    OperatorName(body~, limits~, ..) => render_operatorname(body, limits, state)
+    OperatorName(body~, always_handle_sup_sub~, ..) =>
+      render_operatorname(body, always_handle_sup_sub, state)
     Overline(body~, ..) => math_fn("overline", render_node(body, state))
     Underline(body~, ..) => math_fn("underline", render_node(body, state))
+    // `\hphantom` expands to a fully smashed phantom. Only its width survives.
+    Smash(
+      body=OrdGroup(body=[Phantom(body~, ..)], ..),
+      smash_height=true,
+      smash_depth=true,
+      ..
+    ) => {
+      // `measure` starts a fresh inline equation, even inside a script.
+      let content = render_styling(body, state.tex, RenderState::at(TextStyle))
+      if content == "" {
+        "#[]"
+      } else {
+        "#context h(measure($\{content}$).width)"
+      }
+    }
     Smash(body~, ..) | VCenter(body~, ..) => render_node(body, state)
-    Phantom(..) | VPhantom(..) => "#box(height: 0.5em)"
+    Phantom(body~, ..) => {
+      let content = render_nodes(body, { ..state, in_arg: true, })
+      if content == "" {
+        "#[]"
+      } else {
+        math_fn("std.hide", content)
+      }
+    }
+    VPhantom(..) => "#box(height: 0.5em)"
     Rule(width~, height~, ..) =>
-      "#rect(width: \{render_measurement(width)}, height: \{render_measurement(height)})"
+      "class(\"normal\", #context rect(width: \{render_measurement(width)}, height: \{render_measurement(height)}, fill: text.fill))"
     RaiseBox(dy~, body~, ..) =>
       "#place(dy: \{render_measurement(dy)}, $\{render_node(body, state)}$)"
     // Preserve the body while explicitly marking unsupported mirroring.
@@ -183,6 +243,7 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> String {
     LeftRightRight(delim~, ..) => render_delimiter(delim)
     LeftRight(body~, left~, right~, ..) =>
       render_left_right(body, left, right, state)
+    Middle(delim=".", ..) => ""
     Middle(delim~, ..) => math_fn("mid", render_delimiter(delim))
     Kern(dimension~, ..) => render_kern(dimension)
     Enclose(label~, body~, background_color~, border_color~, ..) =>
@@ -199,7 +260,6 @@ fn render_node(node : @katex.ParseNode, state : RenderState) -> String {
     | HtmlMathML(mathml=body, ..)
     | OrdGroup(body~, ..)
     | Html(body~, ..)
-    | HBox(body~, ..)
     | MClass(body~, ..)
     | Pmb(body~, ..) => render_nodes(body, state)
     SupSub(base~, sup~, sub~, ..) => render_sup_sub(base, sup, sub, state)
@@ -218,10 +278,19 @@ fn render_sqrt(
   state : RenderState,
 ) -> String {
   let arg = { ..state, in_arg: true, }
-  let radicand = render_node(body, arg)
-  guard index is Some(index) else { return math_fn("sqrt", radicand) }
+  let radicand = required_arg(render_node(body, arg))
+  guard index is Some(index) else { return "sqrt(\{radicand})" }
   let index_state = { ..arg, tex: ScriptScriptStyle, typst: ScriptScriptStyle, }
-  "root(\{wrap_arg(render_node(index, index_state))}, \{wrap_arg(radicand)})"
+  "root(\{required_arg(render_node(index, index_state))}, \{radicand})"
+}
+
+///|
+fn required_arg(content : String) -> String {
+  if content.is_empty() {
+    "#[]"
+  } else {
+    wrap_arg(content)
+  }
 }
 
 ///|
@@ -237,6 +306,10 @@ fn math_fn(name : String, content : String) -> String {
 fn escape_math(text : String) -> String {
   text
   .replace(old="\\", new="\\u{5c}")
+  .replace(old="\"", new="\\\"")
+  .replace(old="_", new="\\_")
+  .replace(old="^", new="\\^")
+  .replace(old="~", new="\\~")
   .replace(old="/", new="\\/")
   .replace(old="#", new="\\#")
   .replace(old="&", new="\\&")
@@ -256,14 +329,22 @@ fn quote_string(text : String) -> String {
 }
 
 ///|
-/// Renders a length for use inside `#...(...)` calls (code mode), where the
-/// `ex` unit is not lexable (`0.1ex` reads as the float `0.1e`). `ex` is
-/// converted to `em` with the standard x-height ratio of 0.5.
+/// Use the same TeX point ratios as the HTML backend for units Typst lacks.
+/// Keep the full precision of absolute lengths: one `sp` is only 1/65536 pt.
 fn render_measurement(measurement : @katex.Measurement) -> String {
-  guard measurement.unit == "ex" && @backend.em_value(measurement) is Some(em) else {
-    return "\{measurement.number}\{measurement.unit}"
+  let scale = match measurement.unit {
+    "mu" | "ex" if @backend.em_value(measurement) is Some(em) =>
+      return em_string(em)
+    "bp" | "px" => 803.0 / 800.0
+    "pc" => 12.0
+    "dd" => 1238.0 / 1157.0
+    "cc" => 14856.0 / 1157.0
+    "nd" => 685.0 / 642.0
+    "nc" => 1370.0 / 107.0
+    "sp" => 1.0 / 65536.0
+    _ => return "\{measurement.number}\{measurement.unit}"
   }
-  em_string(em)
+  "\{measurement.number * scale}pt"
 }
 
 ///|

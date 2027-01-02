@@ -103,17 +103,17 @@ let battery_cases : Array[BatteryCase] = [
   {
     name: "overbrace",
     tex: "\\overbrace{a+b+c}^{n} + \\underbrace{x+y}_{m}",
-    expected: "attach(overbrace(a + b + c), t: n) + attach(underbrace(x + y), b: m)",
+    expected: "overbrace(a + b + c, n) + underbrace(x + y, m)",
   },
   {
     name: "xrightarrow",
     tex: "\\xrightarrow{f} x \\xrightarrow[below]{above} y",
-    expected: "attach(arrow.r, t: f) x attach(arrow.r, t: a b o v e, b: b e l o w) y",
+    expected: "attach(stretch(arrow.r), t: f) x attach(stretch(arrow.r), t: a b o v e, b: b e l o w) y",
   },
   {
     name: "xleftrightarrow",
     tex: "a \\xleftrightarrow{g} b",
-    expected: "a attach(arrow.l.r, t: g) b",
+    expected: "a attach(stretch(arrow.l.r), t: g) b",
   },
   {
     name: "not",
@@ -148,7 +148,7 @@ let battery_cases : Array[BatteryCase] = [
   {
     name: "fonts",
     tex: "\\mathbb{R} \\mathbf{v} \\mathcal{L} \\mathfrak{g} \\mathsf{S} \\mathtt{t}",
-    expected: "bb(R) bold(v) cal(L) frak(g) sans(S) mono(t)",
+    expected: "bb(R) bold(upright(v)) cal(L) frak(g) sans(upright(S)) mono(t)",
   },
   {
     name: "color",
@@ -163,7 +163,7 @@ let battery_cases : Array[BatteryCase] = [
   {
     name: "rule",
     tex: "x \\rule{2em}{0.5pt} y",
-    expected: "x #rect(width: 2em, height: 0.5pt) y",
+    expected: "x class(\"normal\", #context rect(width: 2em, height: 0.5pt, fill: text.fill)) y",
   },
   {
     name: "raisebox",
@@ -200,7 +200,7 @@ let battery_cases : Array[BatteryCase] = [
   {
     name: "phantom",
     tex: "a\\phantom{b}c",
-    expected: "a #box(height: 0.5em) c",
+    expected: "a std.hide(b) c",
   },
   { name: "smash", tex: "\\smash{x}", expected: "x", },
   { name: "notsubset", tex: "\\not\\subset A", expected: "cancel(⊂) A", },

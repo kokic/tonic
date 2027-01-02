@@ -39,8 +39,10 @@ fn render_sizing(
   body : Array[@katex.ParseNode],
   state : RenderState,
 ) -> String {
+  let content = render_nodes(body, { ..state, in_arg: true, })
+  guard !content.is_empty() else { return "" }
   let em = @backend.katex_size_multiplier(size)
-  "text(size: #\{em}em, \{render_nodes(body, state)})"
+  "text(size: #\{em}em, \{content})"
 }
 
 ///|
@@ -55,7 +57,22 @@ fn render_sup_sub(
     "attach(\{base}\{attach_arg(top, sup, state)}\{attach_arg(bottom, sub, state)})"
   }
   match node {
-    HorizBrace(..) => attach(render_node(node, state), "t", "b")
+    HorizBrace(label~, is_over~, base=inner, ..) => {
+      let (annotation, side_sup, side_sub) = if is_over {
+        (sup, None, sub)
+      } else {
+        (sub, sup, None)
+      }
+      let arg = { ..state, in_arg: true, }
+      let caption = annotation.map_or("", n => render_node(n, arg.script()))
+      let brace = if caption.is_empty() {
+        render_horiz_brace(label, inner, arg)
+      } else {
+        let body = wrap_arg(render_node(inner, arg))
+        "\{horiz_brace_name(label)}(\{body}, \{wrap_arg(caption)})"
+      }
+      with_scripts(brace, side_sup, side_sub, state)
+    }
     XArrow(..) => attach(render_node(node, state), "tr", "br")
     // `\dddot`/`\ddddot` expand to
     // `\overset{\raisebox{-0.1ex}{\normalsize ...}}{x}`; recognize that
@@ -64,7 +81,8 @@ fn render_sup_sub(
     Op(content=BodyOperator(body), limits=true, ..) if sup.bind(dddot_dots)
       is Some(count) =>
       "accent(\{wrap_arg(render_nodes(body, state))}, \{dddot_symbol(count)})"
-    Op(always_handle_sup_sub=true, limits~, ..) => {
+    Op(always_handle_sup_sub=true, limits~, ..)
+    | OperatorName(limits=true as limits, ..) => {
       let base = render_node(node, state)
       let positioned = if !limits {
         "scripts(\{base})"
@@ -76,8 +94,7 @@ fn render_sup_sub(
       with_scripts(positioned, sup, sub, state)
     }
     // `attach` alone would place the limits next to the operator.
-    Op(content=BodyOperator(_), limits=true, ..)
-    | OperatorName(limits=true, ..) =>
+    Op(content=BodyOperator(_), limits=true, ..) =>
       with_scripts("limits(\{render_node(node, state)})", sup, sub, state)
     _ => {
       let base = Operand(render_node(node, state))
@@ -97,6 +114,7 @@ fn with_scripts(
   sub : @katex.ParseNode?,
   state : RenderState,
 ) -> String {
+  let base = if base.is_empty() { "zws" } else { base }
   "\{base}\{script_marks('^', sup, state)}\{script_marks('_', sub, state)}"
 }
 
@@ -124,7 +142,7 @@ fn script_marks(
 /// multiple items (a top-level space means the operand spans several atoms and
 /// would otherwise bind only the first one).
 fn wrap_script(content : String) -> String {
-  guard Operand(content).group_script else { content }
+  guard content.is_empty() || Operand(content).group_script else { content }
   "(\{content})"
 }
 
@@ -137,7 +155,9 @@ fn attach_arg(
   state : RenderState,
 ) -> String {
   node.map_or("", node => {
-    ", \{name}: \{wrap_arg(render_node(node, state.script()))}"
+    let content = render_node(node, state.script())
+    let arg = required_arg(content)
+    ", \{name}: \{arg}"
   })
 }
 
@@ -156,19 +176,49 @@ fn render_genfrac(
   let left = left_delim.unwrap_or(".")
   let right = right_delim.unwrap_or(".")
   guard !has_bar_line else {
-    return wrap_lr("\{wrap_frac(num)} / \{wrap_frac(den)}", left, right)
+    return wrap_lr(
+      "\{wrap_frac(numer, num)} / \{wrap_frac(denom, den)}",
+      left,
+      right,
+    )
   }
-  let args = "\{wrap_arg(num)}, \{wrap_arg(den)}"
+  let args = "\{required_arg(num)}, \{required_arg(den)}"
   guard left != "(" || right != ")" else { "binom(\{args})" }
   "vec(\{args}, delim: \{mat_delim(left, right)})"
 }
 
 ///|
-/// Typst's `/` is the fraction operator; numerator/denominator containing a
-/// top-level `+`/`-`/space (i.e. multiple atoms) need parentheses, since
-/// `a + 1 / b` would parse as `a + (1/b)`.
-fn wrap_frac(content : String) -> String {
-  guard Operand(content).group_frac else { content }
+fn ends_in_fraction(node : @katex.ParseNode, state : RenderState) -> Bool {
+  match node {
+    GenFrac(has_bar_line=true, left_delim~, right_delim~, ..) =>
+      @backend.is_null_delimiter(left_delim.unwrap_or(".")) &&
+      @backend.is_null_delimiter(right_delim.unwrap_or("."))
+    Styling(style~, body=[.., last], ..) if style == state.typst =>
+      ends_in_fraction(last, state)
+    OrdGroup(body=[.., last], ..) => ends_in_fraction(last, state)
+    _ => false
+  }
+}
+
+///|
+/// `/` strips one pair of parentheses, and `2(x)` need not bind as a unit.
+/// Function-call parentheses, unlike explicit TeX delimiters, are not atoms.
+fn has_plain_open(node : @katex.ParseNode) -> Bool {
+  match node {
+    Atom(family=Mopen, text~, ..) =>
+      @backend.resolve_symbol(text) is ("(" | "[")
+    OrdGroup(body~, ..) | Styling(body~, ..) => body.any(has_plain_open)
+    _ => false
+  }
+}
+
+///|
+fn wrap_frac(node : @katex.ParseNode, content : String) -> String {
+  guard content.is_empty() ||
+    has_plain_open(node) ||
+    Operand(content).group_frac else {
+    content
+  }
   "(\{content})"
 }
 
@@ -176,7 +226,7 @@ fn wrap_frac(content : String) -> String {
 fn render_spacing(text : String) -> String {
   match text {
     "\\nobreak" | "\\allowbreak" => ""
-    _ => " "
+    _ => "space.nobreak"
   }
 }
 
@@ -184,7 +234,6 @@ fn render_spacing(text : String) -> String {
 fn render_kern(dimension : @katex.Measurement) -> String {
   let amount = match dimension.unit {
     "fill" => "1fr"
-    "mu" if @backend.em_value(dimension) is Some(em) => em_string(em)
     _ => render_measurement(dimension)
   }
   "#h(\{amount})"

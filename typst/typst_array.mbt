@@ -18,20 +18,23 @@ fn render_array(
   let (left, right) = delims.unwrap_or((".", "."))
   let content = match column_separation_type {
     _ if hlines_before_row.any(row => !row.is_empty()) =>
-      render_array_table(body, columns, hlines_before_row, state)
+      render_array_table(body, columns, hlines_before_row)
     Some(GatherSeparation) if tags is Some(_) => unsupported_comment("gather")
     None | Some(GatherSeparation) => {
       guard !columns.map_or(false, contains_separator) else {
-        render_array_table(body, columns, [], state)
+        render_array_table(body, columns, [])
       }
       guard column_separation_type is None else {
         render_mat_body(body, columns, "#none", state)
       }
-      if left is ("\\{" | "{" | "\\lbrace") &&
-        @backend.is_null_delimiter(right) &&
-        columns is Some(cols) &&
+      if columns is Some(cols) &&
         cols.all(col => col is AlignColumn(alignment="l", ..)) {
-        return render_cases(body, state)
+        if left is ("\\{" | "{" | "\\lbrace") && @backend.is_null_delimiter(right) {
+          return render_cases(body, state, reverse=false)
+        }
+        if right is ("\\}" | "}" | "\\rbrace") && @backend.is_null_delimiter(left) {
+          return render_cases(body, state, reverse=true)
+        }
       }
       return render_mat_body(body, columns, mat_delim(left, right), state)
     }
@@ -44,7 +47,7 @@ fn render_array(
       return "mat(\{rows}, delim: \{mat_delim(left, right)})"
     }
     Some(AlignAtSeparation) => unsupported_comment("alignat")
-    Some(SmallSeparation) => render_substack(body, columns, state)
+    Some(SmallSeparation) => render_mat_body(body, columns, "#none", state)
     Some(CdSeparation) => unsupported_comment("cd")
   }
   wrap_lr(content, left, right)
@@ -91,28 +94,6 @@ fn render_mat_body(
 }
 
 ///|
-/// `\substack` expands to the one-column `subarray` environment; `smallmatrix`
-/// (also `SmallSeparation`) has one column per row. There is no 0.15 `stack`
-/// math function, so a single-column array is emitted as `mat(...)` with
-/// `;`-separated rows, which renders as a compact centered stack. A
-/// multi-column `smallmatrix` stays unsupported.
-fn render_substack(
-  body : Array[Array[@katex.ParseNode]],
-  columns : Array[@katex.ArrayColumn]?,
-  state : RenderState,
-) -> String {
-  guard columns is (None | Some([]) | Some([AlignColumn(..)])) else {
-    return unsupported_comment("smallmatrix")
-  }
-  let child = { ..state.reduced(), in_arg: true, }
-  let rows = body
-    .map(row => row.map(cell => render_cell(cell, child)).join(", "))
-    .join("; ")
-  guard rows != "" else { unsupported_comment("empty array") }
-  "mat(\{rows}, delim: #none)"
-}
-
-///|
 /// Typst `mat` only supports a single uniform alignment, so per-column specs
 /// are emitted only when every column agrees.
 fn column_align_args(columns : Array[@katex.ArrayColumn]) -> String? {
@@ -142,20 +123,23 @@ fn render_array_table(
   body : Array[Array[@katex.ParseNode]],
   columns : Array[@katex.ArrayColumn]?,
   hlines_before_row : Array[Array[Bool]],
-  state : RenderState,
 ) -> String {
-  let vline_boundaries : Set[Int32] = Set([])
+  let vline_boundaries : Map[Int32, String] = Map([])
   let aligns : Array[String] = []
   for col in columns.unwrap_or([]) {
     match col {
       AlignColumn(alignment~, ..) => aligns.push(align_name(alignment))
-      SeparatorColumn(..) => vline_boundaries.insert(aligns.length())
+      SeparatorColumn(separator~) =>
+        vline_boundaries[aligns.length()] = if separator == ":" {
+          "table.vline(stroke: (thickness: 0.5pt, dash: (2pt, 1pt)))"
+        } else {
+          "table.vline()"
+        }
     }
   }
-  let ncols = match (columns, body) {
-    (None, [row, ..]) => row.length()
-    _ => aligns.length()
-  }
+  let ncols = body.fold(init=aligns.length(), (n, row) => n.max(row.length()))
+  guard ncols > 0 else { return unsupported_comment("empty array") }
+  let child = RenderState::at(TextStyle)
   let lines : Array[String] = [
     "#table(",
     "  columns: \{ncols},",
@@ -167,13 +151,17 @@ fn render_array_table(
       lines.push("  \{render_table_hline(row_lines)},")
     }
     guard body.get(i) is Some(row) else { break }
-    let cells = row.mapi((j, cell) => {
-      let content = "[$\{render_cell(cell, state)}$]"
-      guard i == 0 && vline_boundaries.contains(j) else { content }
-      "table.vline(), \{content}"
+    // Typst fills tables continuously; a short row must not consume the next one.
+    let cells = Array::makei(ncols, j => {
+      let content = match row.get(j) {
+        Some(cell) => "[$\{render_cell(cell, child)}$]"
+        None => "[]"
+      }
+      guard i == 0 && vline_boundaries.get(j) is Some(line) else { content }
+      "\{line}, \{content}"
     })
-    if i == 0 && vline_boundaries.contains(ncols) {
-      cells.push("table.vline()")
+    if i == 0 && vline_boundaries.get(ncols) is Some(line) {
+      cells.push(line)
     }
     lines.push("  \{cells.join(", ")},")
   }
@@ -237,10 +225,14 @@ fn render_cell(cell : @katex.ParseNode, state : RenderState) -> String {
 fn render_cases(
   body : Array[Array[@katex.ParseNode]],
   state : RenderState,
+  reverse~ : Bool,
 ) -> String {
   let items = body.map(row => {
     row.map(cell => render_native_cell(cell, state)).join(" & ")
   })
+  if reverse {
+    items.push("reverse: #true")
+  }
   "cases(\{items.join(", ")})"
 }
 

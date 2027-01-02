@@ -129,14 +129,16 @@ fn render_xarrow(
   below : @katex.ParseNode?,
   state : RenderState,
 ) -> String {
-  let arrow = xarrow_name(label)
+  let arrow = "stretch(\{xarrow_name(label)})"
   let label_state = state.script()
-  let body_str = wrap_arg(render_node(body, label_state))
-  let b_str = below.map_or("", node => {
-    ", b: \{wrap_arg(render_node(node, label_state))}"
-  })
-  // The `body` field holds the label drawn above the arrow.
-  "attach(\{arrow}, t: \{body_str}\{b_str})"
+  let upper = wrap_arg(render_node(body, label_state))
+  let lower = below.map_or("", node => wrap_arg(render_node(node, label_state)))
+  match (upper, lower) {
+    ("", "") => arrow
+    ("", _) => "attach(\{arrow}, b: \{lower})"
+    (_, "") => "attach(\{arrow}, t: \{upper})"
+    _ => "attach(\{arrow}, t: \{upper}, b: \{lower})"
+  }
 }
 
 ///|
@@ -158,10 +160,13 @@ let xarrow_names : Map[String, String] = Map::from_array([
   ("\\xleftharpoonup", "harpoon.lt"),
   ("\\xrightleftharpoons", "harpoons.rtlb"),
   ("\\xleftrightharpoons", "harpoons.ltrb"),
-  ("\\xlongequal", "stretch(=)"),
+  ("\\xlongequal", "="),
+  ("\\\\cdlongequal", "="),
+  ("\\\\cdleftarrow", "arrow.l"),
+  ("\\\\cdrightarrow", "arrow.r"),
   ("\\xtwoheadrightarrow", "arrow.r.twohead"),
   ("\\xtwoheadleftarrow", "arrow.l.twohead"),
-  ("\\xtofrom", "arrow.l.r"),
+  ("\\xtofrom", "arrows.rl"),
   ("\\xrightleftarrows", "arrows.rl"),
 ])
 

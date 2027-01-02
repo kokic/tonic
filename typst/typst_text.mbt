@@ -33,8 +33,14 @@ fn text_markup(body : Array[@katex.ParseNode]) -> String {
     }
     flush()
     match node {
-      OrdGroup(body=group, ..) | Html(body=group, ..) =>
+      OrdGroup(body=group, ..) | Html(body=group, ..) | HBox(body=group, ..) =>
         markup.write_string(text_markup(group))
+      Color(mode=Text, color~, body=group) => {
+        let content = text_markup(group)
+        if !content.is_empty() {
+          markup.write_string("#text(fill: \{color_fill(color)})[\{content}]")
+        }
+      }
       Text(body=group, font~, ..) =>
         markup.write_string(render_text(group, font, in_markup=true))
       _ => {
@@ -53,13 +59,11 @@ fn text_markup(body : Array[@katex.ParseNode]) -> String {
 let font_functions : Map[String, String] = Map::from_array([
   ("mathrm", "upright"),
   ("mathit", "italic"),
-  ("mathbf", "bold"),
   ("boldsymbol", "bold"),
   ("mathbb", "bb"),
   ("mathcal", "cal"),
   ("mathfrak", "frak"),
   ("mathscr", "scr"),
-  ("mathsf", "sans"),
   ("mathtt", "mono"),
 ])
 
@@ -76,12 +80,13 @@ fn render_font(
     plain_text_of(nodes) == Some("mod") {
     return "mod"
   }
-  guard font_functions.get(font) is Some(name) else {
-    guard font != "mathsfit" else {
-      return "italic(\{math_fn("sans", render_node(body, state))})"
-    }
-    // mathnormal, bold (for \pmb bodies handled elsewhere): pass through
-    return render_node(body, state)
+  let content = render_node(body, state)
+  guard !content.is_empty() else { return "" }
+  match font {
+    "mathbf" => "bold(\{math_fn("upright", content)})"
+    "mathsf" => "sans(\{math_fn("upright", content)})"
+    "mathsfit" => "italic(\{math_fn("sans", content)})"
+    _ =>
+      font_functions.get(font).map_or(content, name => math_fn(name, content))
   }
-  math_fn(name, render_node(body, state))
 }

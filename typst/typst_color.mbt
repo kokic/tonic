@@ -40,7 +40,7 @@ let named_colors : Map[String, String] = Map::from_array([
   ("ivory", "#fffff0"),
   ("mint", "#98ff98"),
   ("rose", "#ff007f"),
-  ("skyblue", "#87ceeb"),
+  ("transparent", "#00000000"),
   ("violetred", "#d02090"),
   ("springgreen", "#00ff7f"),
   ("seagreen", "#2e8b57"),
@@ -53,7 +53,6 @@ let named_colors : Map[String, String] = Map::from_array([
   ("mediumpurple", "#9370db"),
   ("mediumorchid", "#ba55d3"),
   ("mediumblue", "#0000cd"),
-  ("limegreen", "#32cd32"),
   ("lightcoral", "#f08080"),
   ("indianred", "#cd5c5c"),
   ("hotpink", "#ff69b4"),
@@ -130,6 +129,35 @@ let named_colors : Map[String, String] = Map::from_array([
   ("wheat", "#f5deb3"),
   ("whitesmoke", "#f5f5f5"),
   ("yellowgreen", "#9acd32"),
+  ("antiquewhite", "#faebd7"),
+  ("azure", "#f0ffff"),
+  ("blanchedalmond", "#ffebcd"),
+  ("chartreuse", "#7fff00"),
+  ("cornflowerblue", "#6495ed"),
+  ("cornsilk", "#fff8dc"),
+  ("darkcyan", "#008b8b"),
+  ("darkgrey", "#a9a9a9"),
+  ("darkkhaki", "#bdb76b"),
+  ("darkolivegreen", "#556b2f"),
+  ("darkseagreen", "#8fbc8f"),
+  ("darkslategrey", "#2f4f4f"),
+  ("dimgrey", "#696969"),
+  ("floralwhite", "#fffaf0"),
+  ("ghostwhite", "#f8f8ff"),
+  ("goldenrod", "#daa520"),
+  ("lavenderblush", "#fff0f5"),
+  ("lawngreen", "#7cfc00"),
+  ("lemonchiffon", "#fffacd"),
+  ("lightcyan", "#e0ffff"),
+  ("lightgrey", "#d3d3d3"),
+  ("lightslategray", "#778899"),
+  ("lightslategrey", "#778899"),
+  ("linen", "#faf0e6"),
+  ("mintcream", "#f5fffa"),
+  ("moccasin", "#ffe4b5"),
+  ("olivedrab", "#6b8e23"),
+  ("papayawhip", "#ffefd5"),
+  ("slategrey", "#708090"),
 ])
 
 ///|
@@ -138,8 +166,9 @@ fn render_color(
   body : Array[@katex.ParseNode],
   state : RenderState,
 ) -> String {
-  let fill = color_fill(color)
-  "text(fill: #\{fill}, \{render_nodes(body, state)})"
+  let content = render_nodes(body, { ..state, in_arg: true, })
+  guard content != "" else { return "" }
+  "text(fill: #\{color_fill(color)}, \{content})"
 }
 
 ///|
@@ -147,7 +176,7 @@ fn color_fill(color : String) -> String {
   if color.has_prefix("#") {
     "rgb(\"\{color}\")"
   } else {
-    named_colors.get(color).map_or(color, hex => "rgb(\"\{hex}\")")
+    named_colors.get(color.to_lower()).map_or(color, hex => "rgb(\"\{hex}\")")
   }
 }
 
@@ -159,6 +188,18 @@ fn render_enclose(
   border_color : String?,
   state : RenderState,
 ) -> String {
+  let cancel_options = match label {
+    "\\cancel" => Some("")
+    "\\bcancel" => Some(", inverted: #true")
+    "\\xcancel" => Some(", cross: #true")
+    "\\sout" => Some(", angle: #90deg")
+    _ => None
+  }
+  if cancel_options is Some(options) {
+    let content = render_node(body, { ..state, in_arg: true, })
+    guard content != "" else { return "" }
+    return "cancel(\{content}\{options})"
+  }
   let content = render_node(body, state)
   match (label, background_color, border_color) {
     ("\\colorbox", Some(bg), _) => "#box(fill: \{color_fill(bg)}, $\{content}$)"

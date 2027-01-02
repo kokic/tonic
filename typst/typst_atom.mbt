@@ -2,7 +2,11 @@
 /// Resolves a TeX symbol name (or a raw Unicode string) to its Unicode
 /// rendering via the parser's public registry, then applies math escaping.
 fn render_symbol(text : String, in_arg~ : Bool = false) -> String {
-  let symbol = @backend.resolve_symbol(text)
+  let symbol = match text {
+    "\\perp" => "⟂"
+    "\\ncong" => "≇"
+    _ => @backend.resolve_symbol(text)
+  }
   match symbol {
     "," | ";" | ":" if in_arg => "\\\{symbol}"
     _ => escape_math(symbol)
@@ -41,15 +45,31 @@ fn render_named_operator(text : String) -> String {
 ///|
 fn render_operatorname(
   body : Array[@katex.ParseNode],
-  limits : Bool,
+  starred : Bool,
   state : RenderState,
 ) -> String {
+  if starred &&
+    body
+    is [
+      MathOrd(text="l", ..),
+      MathOrd(text="i", ..),
+      MathOrd(text="m", ..),
+      Kern(dimension={ number: 3.0, unit: "mu", }, ..),
+      a,
+      b,
+      c,
+    ] {
+    match plain_text_of([a, b, c]) {
+      Some("sup") => return "limsup"
+      Some("inf") => return "liminf"
+      _ => ()
+    }
+  }
   let content = match plain_text_of(body) {
     Some(text) => quote_string(text)
     None => wrap_arg(render_nodes(body, state))
   }
-  let limits_arg = if limits { ", limits: #true" } else { "" }
-  "op(\{content}\{limits_arg})"
+  "op(\{content})"
 }
 
 ///|
@@ -69,6 +89,8 @@ fn plain_text_of(nodes : Array[@katex.ParseNode]) -> String? {
 ///|
 fn text_atom(node : @katex.ParseNode) -> String? {
   match node {
+    TextOrd(mode=Text, text~, ..) =>
+      Some(@katex.unicode_symbol_in_mode(text, Text).unwrap_or(text))
     TextOrd(text~, ..) | MathOrd(text~, ..) | Spacing(text~, ..) =>
       Some(@backend.resolve_symbol(text))
     _ => None
